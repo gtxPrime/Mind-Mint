@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/blocking_overlay_root"
     android:layout_width="match_parent"
@@ -20,12 +21,12 @@
         android:orientation="vertical"
         android:padding="24dp">
 
-        <ImageView
+        <com.gxdevs.mindmint.Views.BrainView
             android:id="@+id/iv_blocked_app_icon"
             android:layout_width="80dp"
             android:layout_height="80dp"
             android:layout_marginBottom="16dp"
-            android:src="@drawable/focus_brain"
+            app:angry="true"
             tools:ignore="ContentDescription" />
 
         <TextView

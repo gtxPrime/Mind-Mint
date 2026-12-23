@@ -34,6 +34,7 @@ import com.gxdevs.mindmint.Fragments.StatsFocusFragment;
 import com.gxdevs.mindmint.Fragments.StatsHabitsFragment;
 import com.gxdevs.mindmint.Fragments.StatsTasksFragment;
 import com.gxdevs.mindmint.R;
+import com.gxdevs.mindmint.Views.BrainView;
 import com.gxdevs.mindmint.Utils.Utils;
 import com.gxdevs.mindmint.Models.StatsViewModel;
 
@@ -43,7 +44,7 @@ import java.util.List;
 public class StatsActivity extends AppCompatActivity {
 
     private StatsViewModel viewModel;
-    private ImageView brain;
+    private BrainView brain;
     private ActivityResultLauncher<Intent> accessibilityLauncher;
 
     @Override
@@ -120,6 +121,7 @@ public class StatsActivity extends AppCompatActivity {
     private void setupScrollStats() {
         CustomPieChart pieChart = findViewById(R.id.pieChartX);
         brain = findViewById(R.id.brainImage);
+        brain.setOnClickListener(v -> brain.pop());
 
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
         int instaScrolls = Utils.calculateTotalUsageScrolls(sharedPreferences, "insta");
@@ -223,26 +225,7 @@ public class StatsActivity extends AppCompatActivity {
     }
 
     private void updateBrainImage(int totalWastedScrolls) {
-        int drawableId;
-        if (totalWastedScrolls < 150)
-            drawableId = R.drawable.brain1;
-        else if (totalWastedScrolls < 300)
-            drawableId = R.drawable.brain2;
-        else if (totalWastedScrolls < 500)
-            drawableId = R.drawable.brain3;
-        else if (totalWastedScrolls < 700)
-            drawableId = R.drawable.brain4;
-        else if (totalWastedScrolls < 900)
-            drawableId = R.drawable.brain5;
-        else if (totalWastedScrolls < 1100)
-            drawableId = R.drawable.brain6;
-        else if (totalWastedScrolls < 1200)
-            drawableId = R.drawable.brain7;
-        else if (totalWastedScrolls < 1400)
-            drawableId = R.drawable.brain8;
-        else
-            drawableId = R.drawable.brain9;
-        brain.setImageResource(drawableId);
+        brain.setScrolls(totalWastedScrolls);
     }
 
     private void checkAndShowPermissionCard() {

@@ -121,6 +121,13 @@
         <attr name="pieGapDegree" format="float" />
     </declare-styleable>
 
+    <declare-styleable name="BrainView">
+        <!-- false: only moves when asked to, such as on each new scroll -->
+        <attr name="idleMotion" format="boolean" />
+        <!-- true: the "blocked" face -->
+        <attr name="angry" format="boolean" />
+    </declare-styleable>
+
     <declare-styleable name="RoundedBarChart">
         <attr name="radius" format="dimension" />
     </declare-styleable>

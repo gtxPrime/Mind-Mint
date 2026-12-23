@@ -38,7 +38,6 @@ import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -55,6 +54,7 @@ import com.gxdevs.mindmint.db.MindMintRoomDatabase;
 import com.gxdevs.mindmint.db.entities.BlockedAppEntity;
 import com.gxdevs.mindmint.Receivers.MidnightResetReceiver;
 import com.gxdevs.mindmint.Receivers.NotificationDismissBroadcastReceiver;
+import com.gxdevs.mindmint.Views.BrainView;
 import com.gxdevs.mindmint.Utils.AdultDomainListManager;
 import com.gxdevs.mindmint.Utils.AlarmUtils;
 import com.gxdevs.mindmint.Utils.BlockedSitesManager;
@@ -232,7 +232,8 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     private WindowManager windowManager;
     private View scrollPillOverlayView;
     private TextView pillScrollCountText;
-    private ImageView pillAppIconImage;
+    private BrainView pillAppIconImage;
+    private long lastPillScrollCount = -1;
     private boolean isScrollCounterPillVisible = false;
     private boolean scrollCounterEnabled = false;
     private boolean scrollCounterPerApp = false;
@@ -1930,28 +1931,11 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         pillScrollCountText.setText(scrollCount + " scrolls");
 
         if (pillAppIconImage != null) {
-            pillAppIconImage.setImageResource(getDrawableId((int) scrollCount));
+            pillAppIconImage.setScrolls((int) scrollCount);
+            // Moves once per new scroll instead of all the time, to save battery over videos
+            if (lastPillScrollCount >= 0 && scrollCount > lastPillScrollCount) pillAppIconImage.pop();
+            lastPillScrollCount = scrollCount;
         }
-    }
-
-    private static int getDrawableId(int totalWastedScrolls) {
-        if (totalWastedScrolls < 150)
-            return R.drawable.brain1;
-        if (totalWastedScrolls < 300)
-            return R.drawable.brain2;
-        if (totalWastedScrolls < 500)
-            return R.drawable.brain3;
-        if (totalWastedScrolls < 700)
-            return R.drawable.brain4;
-        if (totalWastedScrolls < 900)
-            return R.drawable.brain5;
-        if (totalWastedScrolls < 1100)
-            return R.drawable.brain6;
-        if (totalWastedScrolls < 1200)
-            return R.drawable.brain7;
-        if (totalWastedScrolls < 1400)
-            return R.drawable.brain8;
-        return R.drawable.brain9;
     }
 
     private void hideScrollCounterPill(boolean immediate) {

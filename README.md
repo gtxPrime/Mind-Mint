@@ -47,7 +47,7 @@
 
 ---
 
-<p align="center"><img src="./screenshots/store/feature-graphic.png" width="100%" alt="Mind Mint: take your focus back"/></p>
+<p align="center"><img src="./screenshots/playstore-landscape/feature-graphic.png" width="100%" alt="Mind Mint: 6 powers, 1 app"/></p>
 
 ## 📱 About Mind Mint
 
@@ -55,6 +55,30 @@
 
 > [!TIP]
 > "Productivity is not about doing more. It's about doing what matters."
+
+---
+
+## 🧠 Meet Your Living Brain
+
+<p align="center"><img src="./screenshots/living-brain.webp" width="360" alt="The brain rotting from fresh to liquefied as the scroll count grows"/></p>
+
+Your daily scroll count has a face. It starts fresh and happy, then rots through **9 stages** the more Shorts and Reels you scroll. It blinks, looks around and reacts when you poke it.
+
+| Scrolls today | Stage | What happens |
+| :--- | :--- | :--- |
+| 0+ | **Fresh** | Smiles, hops and sparkles |
+| 150+ | **Tired** | Yawns and sheds a tear |
+| 300+ | **Cracking** | Cracks spread and bits fall off |
+| 500+ | **Early decay** | Turns green and starts to smell |
+| 700+ | **Growing mold** | Mold spreads and mushrooms sprout |
+| 900+ | **Infested** | Beetles, a worm and dripping slime |
+| 1100+ | **Bubbling** | Slime pours down and bubbles pop |
+| 1200+ | **90% zombie** | An eye falls out and swings on its nerve |
+| 1400+ | **Liquefied** | Melts into a puddle |
+
+You'll see it on Home, in Stats, on the floating scroll counter and on the home-screen widget. Open a blocked app and its angry version stops you.
+
+It is drawn entirely in code. The detailed body is drawn once and reused, so only small parts are redrawn each frame, and it rests when it's off screen or when animations are turned off.
 
 ---
 
@@ -239,43 +263,23 @@ Mind Mint supports precise blocking and scroll tracking for the following **8 ma
 <div align="center">
 <table>
   <tr>
-    <td width="50%"><img src="./screenshots/store/landscape/1-focus-back.jpg" alt="Take your focus back"/></td>
-    <td width="50%"><img src="./screenshots/store/landscape/2-brain-rot.jpg" alt="This is your brain on scrolling"/></td>
+    <td width="50%"><img src="./screenshots/playstore-landscape/1-all-in-one.jpg" alt="6 powers. 1 app."/></td>
+    <td width="50%"><img src="./screenshots/playstore-landscape/2-reel-counter.jpg" alt="Every reel. Counted."/></td>
   </tr>
   <tr>
-    <td width="50%"><img src="./screenshots/store/landscape/3-block-shorts.jpg" alt="Block Shorts. Keep YouTube."/></td>
-    <td width="50%"><img src="./screenshots/store/landscape/4-levels.jpg" alt="Choose how strict"/></td>
+    <td width="50%"><img src="./screenshots/playstore-landscape/3-brain-rot.jpg" alt="It's alive. And it rots."/></td>
+    <td width="50%"><img src="./screenshots/playstore-landscape/4-blocker.jpg" alt="Shorts? Reels? Blocked."/></td>
   </tr>
   <tr>
-    <td width="50%"><img src="./screenshots/store/landscape/5-crystals.jpg" alt="Grow crystals while you focus"/></td>
-    <td width="50%"><img src="./screenshots/store/landscape/6-lock-in.jpg" alt="Lock In. No early exit."/></td>
+    <td width="50%"><img src="./screenshots/playstore-landscape/5-challenges.jpg" alt="Scream to unlock."/></td>
+    <td width="50%"><img src="./screenshots/playstore-landscape/6-crystals.jpg" alt="Focus. Get crystals."/></td>
   </tr>
   <tr>
-    <td width="50%"><img src="./screenshots/store/landscape/7-locks.jpg" alt="Harder to cheat"/></td>
-    <td width="50%"><img src="./screenshots/store/landscape/8-tasks-habits.jpg" alt="Plan tasks. Build habits."/></td>
+    <td width="50%"><img src="./screenshots/playstore-landscape/7-lock-in.jpg" alt="Lock In. No way out."/></td>
+    <td width="50%"><img src="./screenshots/playstore-landscape/8-habits.jpg" alt="Build habits. Stack wins."/></td>
   </tr>
 </table>
 </div>
-
-<details>
-<summary>📱 Portrait versions</summary>
-
-<table>
-  <tr>
-    <td width="25%"><img src="./screenshots/store/portrait/1-focus-back.jpg" alt="Take your focus back"/></td>
-    <td width="25%"><img src="./screenshots/store/portrait/2-brain-rot.jpg" alt="This is your brain on scrolling"/></td>
-    <td width="25%"><img src="./screenshots/store/portrait/3-block-shorts.jpg" alt="Block Shorts. Keep YouTube."/></td>
-    <td width="25%"><img src="./screenshots/store/portrait/4-levels.jpg" alt="Choose how strict"/></td>
-  </tr>
-  <tr>
-    <td width="25%"><img src="./screenshots/store/portrait/5-crystals.jpg" alt="Grow crystals while you focus"/></td>
-    <td width="25%"><img src="./screenshots/store/portrait/6-lock-in.jpg" alt="Lock In. No early exit."/></td>
-    <td width="25%"><img src="./screenshots/store/portrait/7-locks.jpg" alt="Harder to cheat"/></td>
-    <td width="25%"><img src="./screenshots/store/portrait/8-tasks-habits.jpg" alt="Plan tasks. Build habits."/></td>
-  </tr>
-</table>
-
-</details>
 
 ---
 

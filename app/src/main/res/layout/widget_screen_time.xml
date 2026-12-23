@@ -8,23 +8,41 @@
     android:focusable="true"
     android:padding="16dp">
 
-    <ImageView
-        android:id="@+id/widget_icon"
+    <!-- Both pages show the same brain: turning the page is what makes it wiggle -->
+    <ViewFlipper
+        android:id="@+id/widget_brain"
         android:layout_width="75dp"
         android:layout_height="75dp"
         android:layout_alignParentTop="true"
         android:layout_centerHorizontal="true"
+        android:autoStart="true"
         android:background="@drawable/shape_circle"
         android:backgroundTint="#4DFFFFFF"
-        android:contentDescription="@string/app_name"
-        android:padding="8dp"
-        android:src="@drawable/brain1" />
+        android:flipInterval="5000"
+        android:inAnimation="@anim/brain_wiggle">
+
+        <ImageView
+            android:id="@+id/widget_icon"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/app_name"
+            android:padding="4dp"
+            android:src="@drawable/brain_fresh" />
+
+        <ImageView
+            android:id="@+id/widget_icon_next"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/app_name"
+            android:padding="4dp"
+            android:src="@drawable/brain_fresh" />
+    </ViewFlipper>
 
     <TextView
         android:id="@+id/widget_label"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_below="@+id/widget_icon"
+        android:layout_below="@+id/widget_brain"
         android:layout_centerHorizontal="true"
         android:layout_marginTop="10dp"
         android:alpha="0.5"

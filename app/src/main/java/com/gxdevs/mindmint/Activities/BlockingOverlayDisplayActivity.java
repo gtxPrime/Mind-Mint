@@ -15,7 +15,6 @@ import android.view.animation.RotateAnimation;
 import android.view.animation.TranslateAnimation;
 import android.view.View;
 import android.widget.Button;
-import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
@@ -34,7 +33,7 @@ public class BlockingOverlayDisplayActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private String currentBlockedAppName = "Unknown";
     private String currentBlockedPackageName;
-    private ImageView ivBlockedAppIcon;
+    private View ivBlockedAppIcon;
     private boolean isReminderOnly = false;
     private boolean homeActionDispatched = false;
 
@@ -129,15 +128,18 @@ public class BlockingOverlayDisplayActivity extends AppCompatActivity {
 
 
     @NonNull
+    /** About 0.8 seconds of shaking. BrainView's own angry movement carries on after it. */
+    private static final int SHAKE_REPEATS = 9;
+
     private static AnimationSet getAnimationSet() {
         AnimationSet angryShake = new AnimationSet(true);
         TranslateAnimation moveZigZag = new TranslateAnimation(TranslateAnimation.RELATIVE_TO_SELF, -0.05f, Animation.RELATIVE_TO_SELF, 0.05f, Animation.RELATIVE_TO_SELF, -0.05f, Animation.RELATIVE_TO_SELF, 0.05f);
         moveZigZag.setDuration(80);
-        moveZigZag.setRepeatCount(Animation.INFINITE);
+        moveZigZag.setRepeatCount(SHAKE_REPEATS);
         moveZigZag.setRepeatMode(Animation.REVERSE);
         RotateAnimation tilt = new RotateAnimation(-5, 5, Animation.RELATIVE_TO_SELF, 0.5f, Animation.RELATIVE_TO_SELF, 0.5f);
         tilt.setDuration(80);
-        tilt.setRepeatCount(Animation.INFINITE);
+        tilt.setRepeatCount(SHAKE_REPEATS);
         tilt.setRepeatMode(Animation.REVERSE);
         angryShake.addAnimation(moveZigZag);
         angryShake.addAnimation(tilt);

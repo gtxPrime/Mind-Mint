@@ -7,6 +7,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.widget.RemoteViews;
 
 import androidx.preference.PreferenceManager;
@@ -14,8 +15,11 @@ import androidx.preference.PreferenceManager;
 import com.gxdevs.mindmint.Activities.StatsActivity;
 import com.gxdevs.mindmint.R;
 import com.gxdevs.mindmint.Utils.Utils;
+import com.gxdevs.mindmint.Views.BrainView;
 
 public class ScreenTimeWidgetProvider extends AppWidgetProvider {
+
+    private static final int WIDGET_BRAIN_DP = 67;
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -56,8 +60,10 @@ public class ScreenTimeWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.widget_wasted_time, "~ " + timeText);
 
         // Update Icon based on count
-        int drawableId = getDrawableId(totalWastedScrolls);
-        views.setImageViewResource(R.id.widget_icon, drawableId);
+        int size = Math.round(WIDGET_BRAIN_DP * context.getResources().getDisplayMetrics().density);
+        Bitmap brain = BrainView.picture(size, totalWastedScrolls);
+        views.setImageViewBitmap(R.id.widget_icon, brain);
+        views.setImageViewBitmap(R.id.widget_icon_next, brain);
 
         // Click Intent -> StatsActivity
         Intent intent = new Intent(context, StatsActivity.class);
@@ -67,30 +73,6 @@ public class ScreenTimeWidgetProvider extends AppWidgetProvider {
         views.setOnClickPendingIntent(R.id.widget_root, pendingIntent);
 
         appWidgetManager.updateAppWidget(appWidgetId, views);
-    }
-
-    private static int getDrawableId(int totalWastedScrolls) {
-        int drawableId;
-        if (totalWastedScrolls < 150) {
-            drawableId = R.drawable.brain1;
-        } else if (totalWastedScrolls < 300) {
-            drawableId = R.drawable.brain2;
-        } else if (totalWastedScrolls < 500) {
-            drawableId = R.drawable.brain3;
-        } else if (totalWastedScrolls < 700) {
-            drawableId = R.drawable.brain4;
-        } else if (totalWastedScrolls < 900) {
-            drawableId = R.drawable.brain5;
-        } else if (totalWastedScrolls < 1100) {
-            drawableId = R.drawable.brain6;
-        } else if (totalWastedScrolls < 1200) {
-            drawableId = R.drawable.brain7;
-        } else if (totalWastedScrolls < 1400) {
-            drawableId = R.drawable.brain8;
-        } else {
-            drawableId = R.drawable.brain9;
-        }
-        return drawableId;
     }
 
     private static String formatTime(long seconds) {

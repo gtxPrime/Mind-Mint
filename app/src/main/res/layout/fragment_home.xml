@@ -257,15 +257,14 @@
                     app:progressColor="#FC8388"
                     app:progressStrokeWidth="10dp" />
 
-                <ImageView
+                <com.gxdevs.mindmint.Views.BrainView
                     android:id="@+id/brainHolder"
                     android:layout_width="80dp"
                     android:layout_height="80dp"
                     android:layout_gravity="center"
                     android:contentDescription="@string/app_name"
                     android:elevation="2dp"
-                    android:transitionName="brainTransition"
-                    android:src="@drawable/brain1" />
+                    android:transitionName="brainTransition" />
 
                 <View
                     android:id="@+id/brainGlowHolder"

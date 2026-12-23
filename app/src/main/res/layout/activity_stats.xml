@@ -143,12 +143,11 @@
                             app:pieTextSize="11dp"
                             app:pieThickness="20dp" />
 
-                        <ImageView
+                        <com.gxdevs.mindmint.Views.BrainView
                             android:id="@+id/brainImage"
                             android:layout_width="90dp"
                             android:layout_height="90dp"
                             android:contentDescription="@string/app_name"
-                            android:src="@drawable/brain1"
                             android:transitionName="brainTransition"
                             app:layout_constraintBottom_toBottomOf="@id/pieChartX"
                             app:layout_constraintEnd_toEndOf="@id/pieChartX"

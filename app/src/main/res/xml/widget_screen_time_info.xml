@@ -5,7 +5,7 @@
     android:minHeight="100dp"
     android:minResizeWidth="80dp"
     android:minResizeHeight="80dp"
-    android:previewImage="@drawable/brain1"
+    android:previewImage="@drawable/brain_fresh"
     android:previewLayout="@layout/widget_screen_time"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="1800000"

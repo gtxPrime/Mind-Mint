@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen widgets can't run app code, so the widget's brain wiggles each time its flipper turns -->
+<rotate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="1100"
+    android:fromDegrees="0"
+    android:interpolator="@anim/brain_wiggle_cycle"
+    android:pivotX="50%"
+    android:pivotY="85%"
+    android:toDegrees="6" />

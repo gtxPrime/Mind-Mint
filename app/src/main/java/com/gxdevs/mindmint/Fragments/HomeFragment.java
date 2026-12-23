@@ -81,6 +81,7 @@ import com.gxdevs.mindmint.Adapters.UpdateLogAdapter;
 import com.gxdevs.mindmint.Common.IntentActions;
 import com.gxdevs.mindmint.Models.Habit;
 import com.gxdevs.mindmint.R;
+import com.gxdevs.mindmint.Views.BrainView;
 import com.gxdevs.mindmint.Utils.HabitManager;
 import com.gxdevs.mindmint.Utils.MintCrystals;
 import com.gxdevs.mindmint.Utils.PauseManager;
@@ -128,7 +129,7 @@ public class HomeFragment extends Fragment {
     private BottomSheetDialog pauseTimer;
     private ActivityResultLauncher<Intent> accessibilityLauncher;
     private MaterialCardView mindCard;
-    private ImageView brain;
+    private BrainView brain;
     private MaterialTextView count;
     private int totalWastedScrolls;
     private MaterialTextView totalWastedTimeTextView;
@@ -634,12 +635,10 @@ public class HomeFragment extends Fragment {
     }
 
     private void updateBrainImage(int totalWastedScrolls) {
-        int drawableId = getDrawableId(totalWastedScrolls);
-        if (totalWastedScrolls >= 700) {
-            View brainGlow = view.findViewById(R.id.brainGlowHolder);
-            brainGlow.setBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#87A44C")));
-        }
-        brain.setImageResource(drawableId);
+        // The glow turns back to pink when a new day starts the count again
+        view.findViewById(R.id.brainGlowHolder).setBackgroundTintList(totalWastedScrolls >= 700
+                ? ColorStateList.valueOf(Color.parseColor("#87A44C")) : null);
+        brain.setScrolls(totalWastedScrolls);
 
         circularProgress.setMaxProgress(1400);
 
@@ -658,30 +657,6 @@ public class HomeFragment extends Fragment {
             color = Color.parseColor("#F44336"); // Red (Dead)
         }
         circularProgress.setProgressColor(color);
-    }
-
-    private static int getDrawableId(int totalWastedScrolls) {
-        int drawableId;
-        if (totalWastedScrolls < 150) {
-            drawableId = R.drawable.brain1;
-        } else if (totalWastedScrolls < 300) {
-            drawableId = R.drawable.brain2;
-        } else if (totalWastedScrolls < 500) {
-            drawableId = R.drawable.brain3;
-        } else if (totalWastedScrolls < 700) {
-            drawableId = R.drawable.brain4;
-        } else if (totalWastedScrolls < 900) {
-            drawableId = R.drawable.brain5;
-        } else if (totalWastedScrolls < 1100) {
-            drawableId = R.drawable.brain6;
-        } else if (totalWastedScrolls < 1200) {
-            drawableId = R.drawable.brain7;
-        } else if (totalWastedScrolls < 1400) {
-            drawableId = R.drawable.brain8;
-        } else {
-            drawableId = R.drawable.brain9;
-        }
-        return drawableId;
     }
 
     private void setupHabitTiles() {

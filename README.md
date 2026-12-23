@@ -47,6 +47,8 @@
 
 ---
 
+<p align="center"><img src="./screenshots/store/feature-graphic.png" width="100%" alt="Mind Mint: take your focus back"/></p>
+
 ## 📱 About Mind Mint
 
 **Mind Mint** is a comprehensive productivity ecosystem designed to help you break free from the doomscrolling cycle. It combines a robust app blocker, an immersive focus timer, a habit tracker, and a task manager, all tied together with gamification and deep analytics to make staying focused genuinely rewarding.
@@ -237,19 +239,43 @@ Mind Mint supports precise blocking and scroll tracking for the following **8 ma
 <div align="center">
 <table>
   <tr>
-    <td align="center"><img src="./screenshots/home.jpg" width="185" alt="Home"/><br/><sub><b>Home</b></sub></td>
-    <td align="center"><img src="./screenshots/blocker.jpg" width="185" alt="Blocker"/><br/><sub><b>Blocker</b></sub></td>
-    <td align="center"><img src="./screenshots/blocker-levels.jpg" width="185" alt="Blocker levels"/><br/><sub><b>Blocker levels</b></sub></td>
-    <td align="center"><img src="./screenshots/focus.jpg" width="185" alt="Focus Mode"/><br/><sub><b>Focus Mode</b></sub></td>
+    <td width="50%"><img src="./screenshots/store/landscape/1-focus-back.jpg" alt="Take your focus back"/></td>
+    <td width="50%"><img src="./screenshots/store/landscape/2-brain-rot.jpg" alt="This is your brain on scrolling"/></td>
   </tr>
   <tr>
-    <td align="center"><img src="./screenshots/new-task.jpg" width="185" alt="New task"/><br/><sub><b>New task</b></sub></td>
-    <td align="center"><img src="./screenshots/habits.jpg" width="185" alt="Habits"/><br/><sub><b>Habits</b></sub></td>
-    <td align="center"><img src="./screenshots/stats.jpg" width="185" alt="Stats"/><br/><sub><b>Stats</b></sub></td>
-    <td align="center"><img src="./screenshots/home-light.jpg" width="185" alt="Light theme"/><br/><sub><b>Light theme</b></sub></td>
+    <td width="50%"><img src="./screenshots/store/landscape/3-block-shorts.jpg" alt="Block Shorts. Keep YouTube."/></td>
+    <td width="50%"><img src="./screenshots/store/landscape/4-levels.jpg" alt="Choose how strict"/></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="./screenshots/store/landscape/5-crystals.jpg" alt="Grow crystals while you focus"/></td>
+    <td width="50%"><img src="./screenshots/store/landscape/6-lock-in.jpg" alt="Lock In. No early exit."/></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="./screenshots/store/landscape/7-locks.jpg" alt="Harder to cheat"/></td>
+    <td width="50%"><img src="./screenshots/store/landscape/8-tasks-habits.jpg" alt="Plan tasks. Build habits."/></td>
   </tr>
 </table>
 </div>
+
+<details>
+<summary>📱 Portrait versions</summary>
+
+<table>
+  <tr>
+    <td width="25%"><img src="./screenshots/store/portrait/1-focus-back.jpg" alt="Take your focus back"/></td>
+    <td width="25%"><img src="./screenshots/store/portrait/2-brain-rot.jpg" alt="This is your brain on scrolling"/></td>
+    <td width="25%"><img src="./screenshots/store/portrait/3-block-shorts.jpg" alt="Block Shorts. Keep YouTube."/></td>
+    <td width="25%"><img src="./screenshots/store/portrait/4-levels.jpg" alt="Choose how strict"/></td>
+  </tr>
+  <tr>
+    <td width="25%"><img src="./screenshots/store/portrait/5-crystals.jpg" alt="Grow crystals while you focus"/></td>
+    <td width="25%"><img src="./screenshots/store/portrait/6-lock-in.jpg" alt="Lock In. No early exit."/></td>
+    <td width="25%"><img src="./screenshots/store/portrait/7-locks.jpg" alt="Harder to cheat"/></td>
+    <td width="25%"><img src="./screenshots/store/portrait/8-tasks-habits.jpg" alt="Plan tasks. Build habits."/></td>
+  </tr>
+</table>
+
+</details>
 
 ---
 

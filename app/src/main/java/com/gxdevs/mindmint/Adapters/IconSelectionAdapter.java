@@ -71,8 +71,10 @@ public class IconSelectionAdapter extends RecyclerView.Adapter<IconSelectionAdap
         }
 
         holder.itemView.setOnClickListener(v -> {
+            int newPos = holder.getBindingAdapterPosition();
+            if (newPos == RecyclerView.NO_POSITION) return;
             int oldPos = selectedPosition;
-            selectedPosition = position;
+            selectedPosition = newPos;
             selectedIconRes = iconRes;
             if (oldPos != -1) notifyItemChanged(oldPos);
             notifyItemChanged(selectedPosition);

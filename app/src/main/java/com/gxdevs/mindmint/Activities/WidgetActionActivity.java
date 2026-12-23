@@ -319,7 +319,7 @@ public class WidgetActionActivity extends AppCompatActivity {
                     chip.setChipStrokeColor(ColorStateList.valueOf(ContextCompat.getColor(this, R.color.glass_stroke)));
                     chip.setChipStrokeWidth(Utils.dpToPx(1, this));
                     chip.setChipCornerRadius(Utils.dpToPx(20, this));
-                    chip.setChipBackgroundColorResource(R.color.white_10); // 10% white for glass effect
+                    chip.setChipBackgroundColorResource(R.color.chip_background); // 10% white for glass effect
                     chip.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
 
                     if (selectedTopicId == topic.id) {
@@ -335,7 +335,7 @@ public class WidgetActionActivity extends AppCompatActivity {
                             chip.setTextColor(Color.WHITE);
                         } else if (selectedTopicId == topic.id) {
                             selectedTopicId = -1;
-                            chip.setChipBackgroundColorResource(R.color.white_10);
+                            chip.setChipBackgroundColorResource(R.color.chip_background);
                             chip.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
                         }
                     });

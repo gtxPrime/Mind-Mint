@@ -213,7 +213,7 @@ public class Utils {
     public static boolean isAccessibilityPermissionGranted(Context context) {
         String enabledServices = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         String packageName = context.getPackageName();
-        return enabledServices != null && enabledServices.contains(packageName);
+        return enabledServices != null && enabledServices.contains(packageName + "/");
     }
 
     public static boolean isKeepAlive(Context context) {
@@ -434,7 +434,7 @@ public class Utils {
                                 new Step("Find & Toggle ON", "Mind Mint", android.R.drawable.ic_menu_view)
                         ),
                         "PRIVACY GUARANTEE",
-                        "We strictly process data locally. No personal data collection.",
+                        "What you do in other apps stays on this phone. Mind Mint only sends anonymous usage statistics and crash reports about itself.",
                         "Proceed to Settings"
                 );
                 case NOTIFICATION -> new PermissionConfig(

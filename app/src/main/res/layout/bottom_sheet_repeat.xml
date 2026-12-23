@@ -10,14 +10,11 @@
 
     <!-- Header -->
     <TextView
+        style="@style/Text.MindMint.SheetTitle"
         android:id="@+id/sheetTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:fontFamily="@font/inter18regular"
         android:text="@string/repeats"
-        android:textColor="?attr/text_primary"
-        android:textSize="20sp"
-        android:textStyle="bold"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
@@ -422,28 +419,22 @@
         app:layout_constraintTop_toBottomOf="@+id/endRadioGroup">
 
         <androidx.appcompat.widget.AppCompatButton
+            style="@style/Button.MindMint.Secondary"
             android:id="@+id/cancelButton"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="52dp"
             android:layout_marginEnd="8dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_brand_gradient"
-            android:fontFamily="@font/inter18regular"
-            android:text="Cancel"
-            android:textColor="@color/white"
-            android:textSize="16sp" />
+            android:text="Cancel" />
 
         <androidx.appcompat.widget.AppCompatButton
+            style="@style/Button.MindMint.Primary"
             android:id="@+id/doneButton"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="52dp"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_brand_gradient"
-            android:fontFamily="@font/inter18regular"
-            android:text="Done"
-            android:textColor="@color/white"
-            android:textSize="16sp" />
+            android:text="Done" />
 
     </LinearLayout>
 

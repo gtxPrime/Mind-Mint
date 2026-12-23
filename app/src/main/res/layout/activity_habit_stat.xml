@@ -23,27 +23,19 @@
         app:layout_constraintTop_toTopOf="parent">
 
         <TextView
+            style="@style/Text.MindMint.Overline"
             android:id="@+id/overviewLabel"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="@font/poppins_semibold"
-            android:letterSpacing="0.1"
             android:text="OVERVIEW"
-            android:layout_marginTop="15dp"
-            android:textAllCaps="true"
-            android:textColor="?attr/text_tertiary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:layout_marginTop="15dp" />
 
         <TextView
+            style="@style/Text.MindMint.ScreenTitle"
             android:id="@+id/titleText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-light"
-            android:lineSpacingMultiplier="0.8"
-            android:text="Habit Insights"
-            android:textColor="?attr/text_primary"
-            android:textSize="30sp" />
+            android:text="Habit Insights" />
     </LinearLayout>
 
     <!-- Edit Button -->

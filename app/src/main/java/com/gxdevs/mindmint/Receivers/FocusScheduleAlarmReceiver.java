@@ -7,8 +7,6 @@ import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
@@ -20,83 +18,70 @@ import com.gxdevs.mindmint.Utils.FocusScheduleManager;
 import com.gxdevs.mindmint.db.MindMintRoomDatabase;
 import com.gxdevs.mindmint.db.entities.FocusScheduleEntity;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
 /**
- * Handles the alarm trigger.
- * Shows a heads-up notification with a Cancel option.
- * If not cancelled within 3 seconds, automatically starts Focus Mode.
+ * Fires when a focus schedule is due. Shows a notification with a Cancel button and starts the
+ * session a few seconds later unless the user cancels it.
  */
 public class FocusScheduleAlarmReceiver extends BroadcastReceiver {
-
     private static final String TAG = "FocusScheduleAlarm";
     public static final String EXTRA_SCHEDULE_ID = "scheduleId";
     public static final String ACTION_CANCEL = "com.gxdevs.mindmint.action.CANCEL_SCHEDULE_FIRE";
-
-    private static final int NOTIF_ID = 2001;
+    private static final int NOTIF_ID_BASE = 200_000;
     private static final String CHANNEL_ID = "ScheduledFocusChannel";
+    /** A receiver may run for 10 seconds, so the wait has to stay below that. */
+    private static final int CANCEL_WINDOW_SECONDS = 7;
 
-    // Keep track of active tasks so we can cancel them
-    // volatile: written from background thread (onReceive), read from main thread (cancel path)
-    private static volatile Runnable autoStartTask;
-    private static final Handler handler = new Handler(Looper.getMainLooper());
-    private static volatile int activeScheduleId = -1;
+    /** Sessions waiting to start, by schedule id. */
+    private static final Map<Integer, CountDownLatch> PENDING = new ConcurrentHashMap<>();
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (ACTION_CANCEL.equals(intent.getAction())) {
-            Log.d(TAG, "User cancelled scheduled focus session.");
-            if (autoStartTask != null) {
-                handler.removeCallbacks(autoStartTask);
-                autoStartTask = null;
-            }
-            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.cancel(NOTIF_ID);
+        int scheduleId = intent.getIntExtra(EXTRA_SCHEDULE_ID, -1);
+        if (scheduleId == -1) return;
 
-            // BUG-7 FIX: reschedule does a Room DB lookup — must run off the main thread
-            if (activeScheduleId != -1) {
-                final int idToReschedule = activeScheduleId;
-                activeScheduleId = -1;
-                new Thread(() -> reschedule(context, idToReschedule)).start();
-            }
+        if (ACTION_CANCEL.equals(intent.getAction())) {
+            CountDownLatch waiting = PENDING.get(scheduleId);
+            if (waiting != null) waiting.countDown();
+            cancelNotification(context, scheduleId);
             return;
         }
 
-        final int scheduleId = intent.getIntExtra(EXTRA_SCHEDULE_ID, -1);
-        if (scheduleId == -1) return;
-
-        // Run fetch in background
-        final PendingResult pendingResult = goAsync();
+        // Holding the broadcast open keeps the phone awake and the process alive until the start.
+        PendingResult pendingResult = goAsync();
         new Thread(() -> {
             try {
-                FocusScheduleEntity schedule = MindMintRoomDatabase.getInstance(context)
-                        .focusScheduleDao().getById(scheduleId);
-
-                if (schedule == null || schedule.isEnabled == 0) {
-                    return; // Deleted or disabled
-                }
-
-                // Show Heads-Up Notification
-                showPreNotification(context, schedule);
-
-                // Schedule auto-start after 10 seconds
-                activeScheduleId = scheduleId;
-                autoStartTask = () -> {
-                    Log.d(TAG, "10 seconds passed, auto-starting focus session");
-                    startFocusSession(context, schedule);
-                    
-                    NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-                    if (nm != null) nm.cancel(NOTIF_ID);
-                    
-                    reschedule(context, scheduleId);
-                    activeScheduleId = -1;
-                    autoStartTask = null;
-                };
-
-                handler.postDelayed(autoStartTask, 10_000L);
-
+                fire(context, scheduleId);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             } finally {
+                PENDING.remove(scheduleId);
                 pendingResult.finish();
             }
-        }).start();
+        }, "focus-schedule").start();
+    }
+
+    private void fire(Context context, int scheduleId) throws InterruptedException {
+        FocusScheduleEntity schedule = MindMintRoomDatabase.getInstance(context)
+                .focusScheduleDao().getById(scheduleId);
+        if (schedule == null || schedule.isEnabled == 0) return; // Deleted or disabled
+        new FocusScheduleManager(context).setSchedule(schedule); // Next time, whatever happens now
+        if (FocusService.isPublicFocusRun) return; // Never interrupt a running session
+
+        CountDownLatch cancelled = new CountDownLatch(1);
+        PENDING.put(scheduleId, cancelled);
+        showPreNotification(context, schedule);
+        if (cancelled.await(CANCEL_WINDOW_SECONDS, TimeUnit.SECONDS)) return;
+        startFocusSession(context, schedule);
+    }
+
+    private static void cancelNotification(Context context, int scheduleId) {
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(NOTIF_ID_BASE + scheduleId);
     }
 
     private void showPreNotification(Context context, FocusScheduleEntity schedule) {
@@ -113,13 +98,13 @@ public class FocusScheduleAlarmReceiver extends BroadcastReceiver {
 
         Intent cancelIntent = new Intent(context, FocusScheduleAlarmReceiver.class);
         cancelIntent.setAction(ACTION_CANCEL);
+        cancelIntent.putExtra(EXTRA_SCHEDULE_ID, schedule.id);
         PendingIntent cancelPi = PendingIntent.getBroadcast(
                 context, schedule.id, cancelIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        long durationMs = schedule.durationMinutes * 60000L;
         String label = schedule.label != null && !schedule.label.isEmpty() ? schedule.label : "Scheduled Session";
         String title = "🧠 Focus Time: " + label;
-        String text = "Starting in 10 seconds — tap Cancel to skip this session.";
+        String text = "Starting in " + CANCEL_WINDOW_SECONDS + " seconds. Tap Cancel to skip this session.";
 
         Notification notification = new NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.focus_yoga)
@@ -134,7 +119,7 @@ public class FocusScheduleAlarmReceiver extends BroadcastReceiver {
                 .addAction(R.drawable.x, "Cancel Session", cancelPi)
                 .build();
 
-        nm.notify(NOTIF_ID, notification);
+        nm.notify(NOTIF_ID_BASE + schedule.id, notification);
     }
 
     private void startFocusSession(Context context, FocusScheduleEntity schedule) {
@@ -156,7 +141,15 @@ public class FocusScheduleAlarmReceiver extends BroadcastReceiver {
         serviceIntent.putExtra("pomodoroFocusInterval", focusInterval);
         serviceIntent.putExtra("pomodoroBreakInterval", breakInterval);
 
-        context.startForegroundService(serviceIntent);
+        try {
+            context.startForegroundService(serviceIntent);
+        } catch (IllegalStateException e) {
+            // Without the exact alarm permission Android may refuse a start from the background.
+            Log.w(TAG, "Couldn't start the scheduled session", e);
+            showTapToStart(context, schedule.id, serviceIntent);
+            return;
+        }
+        cancelNotification(context, schedule.id);
 
         // Open FocusMode activity
         Intent focusIntent = new Intent(context, FocusMode.class);
@@ -164,12 +157,17 @@ public class FocusScheduleAlarmReceiver extends BroadcastReceiver {
         context.startActivity(focusIntent);
     }
 
-    private void reschedule(Context context, int scheduleId) {
-        FocusScheduleManager manager = new FocusScheduleManager(context);
-        FocusScheduleEntity schedule = MindMintRoomDatabase.getInstance(context)
-                .focusScheduleDao().getById(scheduleId);
-        if (schedule != null) {
-            manager.setSchedule(schedule);
-        }
+    private void showTapToStart(Context context, int scheduleId, Intent serviceIntent) {
+        PendingIntent start = PendingIntent.getForegroundService(context, NOTIF_ID_BASE + scheduleId, serviceIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        nm.notify(NOTIF_ID_BASE + scheduleId, new NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.focus_yoga)
+                .setContentTitle("Time to focus")
+                .setContentText("Tap to start your scheduled session")
+                .setContentIntent(start)
+                .setAutoCancel(true)
+                .build());
     }
 }

@@ -35,13 +35,10 @@
                 android:textSize="10sp" />
 
             <TextView
+                style="@style/Text.MindMint.SheetTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-light"
-                android:lineSpacingMultiplier="0.85"
-                android:text="Set Timer"
-                android:textColor="?attr/text_primary"
-                android:textSize="30sp" />
+                android:text="Set Timer" />
         </LinearLayout>
 
         <ImageView

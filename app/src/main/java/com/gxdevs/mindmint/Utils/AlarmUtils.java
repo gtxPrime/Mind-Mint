@@ -32,13 +32,13 @@ public class AlarmUtils {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (am.canScheduleExactAlarms()) {
-                am.setExact(AlarmManager.RTC_WAKEUP, trigger, pi);
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pi);
             } else {
                 // Fallback to inexact alarm when exact alarm permission not granted
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pi);
             }
         } else {
-            am.setExact(AlarmManager.RTC_WAKEUP, trigger, pi);
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pi);
         }
 
     }

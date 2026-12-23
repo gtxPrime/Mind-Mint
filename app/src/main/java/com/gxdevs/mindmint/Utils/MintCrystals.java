@@ -6,24 +6,27 @@ import android.content.SharedPreferences;
 public class MintCrystals {
     private static final String PREFS_NAME = "PeaceCoinsPrefs";
     private static final String COINS_KEY = "PeaceCoins";
+    /** Shared, because every screen and service creates its own instance. */
+    private static final Object LOCK = new Object();
     private final SharedPreferences prefs;
 
     public MintCrystals(Context context) {
         prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    public synchronized void addCoins(int amount) {
-        int current = getCoins();
-        setCoins(current + amount);
+    public void addCoins(int amount) {
+        synchronized (LOCK) {
+            setCoins(getCoins() + amount);
+        }
     }
 
-    public synchronized void subtractCoins(int amount) {
-        int current = getCoins();
-        int newTotal = Math.max(0, current - amount);
-        setCoins(newTotal);
+    public void subtractCoins(int amount) {
+        synchronized (LOCK) {
+            setCoins(Math.max(0, getCoins() - amount));
+        }
     }
 
-    public synchronized int getCoins() {
+    public int getCoins() {
         return prefs.getInt(COINS_KEY, 0);
     }
 

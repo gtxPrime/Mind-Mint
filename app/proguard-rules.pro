@@ -19,3 +19,14 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Readable crash reports
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
+# Read and written by Gson, which finds fields by name. Renaming them would make backups unreadable.
+-keepattributes Signature
+-keep class com.gxdevs.mindmint.Utils.BackupManager$BackupData { *; }
+-keep class com.gxdevs.mindmint.db.entities.** { *; }
+-keep class com.gxdevs.mindmint.Fragments.RepeatOptionsBottomSheet$RepeatOptions { *; }
+-keep class com.gxdevs.mindmint.Fragments.RepeatOptionsBottomSheet$RepeatOptions$* { *; }

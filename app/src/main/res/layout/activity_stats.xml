@@ -29,28 +29,19 @@
             android:orientation="vertical">
 
             <TextView
+                style="@style/Text.MindMint.Overline"
                 android:id="@+id/dateDetails"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="15dp"
-                android:alpha="0.5"
-                android:fontFamily="@font/poppins_semibold"
-                android:letterSpacing="0.1"
-                android:text="Your daily rhythm"
-                android:textAllCaps="true"
-                android:textColor="?attr/text_tertiary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:text="Progress" />
 
             <TextView
+                style="@style/Text.MindMint.ScreenTitle"
                 android:id="@+id/greetings"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-light"
-                android:lineSpacingMultiplier="0.8"
-                android:text="Life Intel"
-                android:textColor="?attr/text_primary"
-                android:textSize="30sp" />
+                android:text="Stats" />
 
         </LinearLayout>
 
@@ -250,7 +241,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="16dp"
                         android:layout_marginEnd="8dp"
-                        android:text="Permission Required"
+                        android:text="Blocking is off"
                         android:textColor="?attr/status_error_icon"
                         android:textSize="14sp"
                         android:textStyle="bold"
@@ -263,7 +254,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:lineSpacingExtra="2dp"
-                        android:text="Accessibility permission is required for scroll count, blocking and other stats."
+                        android:text="Turn on accessibility access so Mind Mint can block apps and count scrolls."
                         android:textColor="?attr/status_error_text"
                         android:textSize="12sp"
                         app:layout_constraintEnd_toEndOf="@id/tvAlertTitle"

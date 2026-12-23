@@ -432,7 +432,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
 
         void bind() {
             String[] themeOptions = new String[] { "Dark Theme", "Light Theme", "System" };
-            ArrayAdapter<String> adapter = new ArrayAdapter<>(context, R.layout.spinner_dropdown_item, themeOptions);
+            ArrayAdapter<String> adapter = new ArrayAdapter<>(context, R.layout.spinner_selected_item, themeOptions);
             adapter.setDropDownViewResource(R.layout.spinner_dropdown_item);
             themeSpinner.setAdapter(adapter);
 
@@ -790,8 +790,7 @@ public class SettingsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 else if (v == labelTempLock) progress = 3;
                 else if (v == labelPermanent) progress = 4;
 
-
-                    seekBar.setProgress(progress);
+                seekBar.setProgress(progress);
                 updateIntensityUI(progress);
                 if (onBlockerIntensityChangeListener != null) {
                     onBlockerIntensityChangeListener.onIntensityChanged(item.getId(), progress);

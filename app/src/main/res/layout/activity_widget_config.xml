@@ -6,13 +6,11 @@
     android:orientation="vertical">
 
     <TextView
+        style="@style/Text.MindMint.ScreenTitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:padding="20dp"
-        android:text="Select a Habit"
-        android:textColor="?attr/text_primary"
-        android:textSize="20sp"
-        android:fontFamily="sans-serif-medium" />
+        android:text="Select a Habit" />
 
     <ListView
         android:id="@+id/config_habit_list"

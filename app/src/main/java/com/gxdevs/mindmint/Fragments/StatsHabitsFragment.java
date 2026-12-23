@@ -291,6 +291,7 @@ public class StatsHabitsFragment extends Fragment {
         Calendar cal = Calendar.getInstance();
         cal.add(Calendar.WEEK_OF_YEAR, -1);
         int saturdayMissed = 0, sundayMissed = 0;
+        int totalActive = 0, totalCompleted = 0;
 
         for (int i = 0; i < 7; i++) {
             int dow = cal.get(Calendar.DAY_OF_WEEK);
@@ -299,6 +300,9 @@ public class StatsHabitsFragment extends Fragment {
             int active = habitDao.getCountActiveHabitsBeforeDate(dayEnd);
             int completed = habitCompletionDao.getUniqueHabitsCompletedForDate(dayStart, dayEnd);
 
+            totalActive += active;
+            totalCompleted += completed;
+
             if (dow == Calendar.SATURDAY && completed < active)
                 saturdayMissed++;
             if (dow == Calendar.SUNDAY && completed < active)
@@ -306,10 +310,16 @@ public class StatsHabitsFragment extends Fragment {
             cal.add(Calendar.DAY_OF_YEAR, 1);
         }
 
-        if (saturdayMissed > 0 || sundayMissed > 0) {
+        if (totalActive == 0) {
+            tvSuggestionText.setText("Complete your habits for a week to see insights here.");
+        } else if (totalCompleted == 0) {
+            tvSuggestionText.setText("No habits done last week. Start with just one today.");
+        } else if (saturdayMissed > 0 || sundayMissed > 0) {
             String days = saturdayMissed > 0 && sundayMissed > 0 ? "weekends"
                     : saturdayMissed > 0 ? "Saturdays" : "Sundays";
             tvSuggestionText.setText("You missed habits last " + days + ". Try setting smaller goals on those days.");
+        } else if (totalCompleted < totalActive) {
+            tvSuggestionText.setText("You did " + totalCompleted + " of " + totalActive + " habit check-ins last week.");
         } else {
             tvSuggestionText.setText("Great consistency! Keep up the momentum.");
         }

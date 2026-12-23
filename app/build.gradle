@@ -14,7 +14,7 @@ android {
         applicationId "com.gxdevs.mindmint"
         minSdk 28
         targetSdk 37
-        versionCode 19
+        versionCode 20
         versionName 'Pumpkin 14'
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -43,8 +43,8 @@ android {
             if (hasSigningProps) {
                 signingConfig signingConfigs.shared
             }
-            minifyEnabled false
-            shrinkResources false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -111,15 +111,8 @@ dependencies {
     implementation libs.progressview
     implementation libs.lib.circularseekbar
 
-    //MPAndroidChart
-    implementation libs.mpandroidchart
-
     //Chat bubble
     implementation libs.balloon
-
-    implementation libs.firebase.crashlytics
-    implementation libs.review
-    implementation libs.app.update
 
     // Glide for image loading
     implementation libs.glide
@@ -130,15 +123,3 @@ dependencies {
     implementation libs.androidx.room.runtime
     annotationProcessor libs.androidx.room.compiler
 }
-
-
-
-
-
-
-
-
-
-
-
-

@@ -17,7 +17,6 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.gxdevs.mindmint.Activities.FocusMode;
-import com.gxdevs.mindmint.Models.Habit;
 import com.gxdevs.mindmint.Models.Task;
 import com.gxdevs.mindmint.R;
 import com.gxdevs.mindmint.Services.FocusService;
@@ -94,14 +93,10 @@ public class HomeTaskAdapter extends RecyclerView.Adapter<HomeTaskAdapter.TaskVi
         android.content.Context ctx = holder.itemView.getContext();
 
         Runnable startFocus = () -> {
-            // Stop any existing session
-            Intent stopIntent = new Intent(ctx, FocusService.class);
-            stopIntent.setAction(FocusService.ACTION_STOP_TIMER);
-            ctx.startService(stopIntent);
-
             // Start new focus session
             Intent startIntent = new Intent(ctx, FocusService.class);
             startIntent.setAction(FocusService.ACTION_START_FOREGROUND_SERVICE);
+            startIntent.putExtra(FocusService.EXTRA_REPLACE_SESSION, true);
 
             long durationMs = task.isFocusModeEnabled() ? (task.getFocusDurationMinutes() * 60000L) : 0L;
             boolean isOpenEnded = (durationMs == 0);
@@ -169,20 +164,15 @@ public class HomeTaskAdapter extends RecyclerView.Adapter<HomeTaskAdapter.TaskVi
                     taskManager.updateTask(task);
 
                     if (task.isHabit() && task.getHabitId() != null) {
-                        Habit habit = habitManager.getHabitById(task.getHabitId());
-                        if (habit != null) {
-                            habit.setLastCompletedDate(new Date());
-                            habit.setCurrentStreakDays(habit.getCurrentStreakDays() + 1);
-                            habitManager.updateHabit(habit);
-                            if (habitsUpdatedCallback != null) {
-                                habitsUpdatedCallback.run();
-                            }
+                        if (habitManager.completeIfLinkedTasksDone(task.getHabitId()) && habitsUpdatedCallback != null) {
+                            habitsUpdatedCallback.run();
                         }
                     }
 
-                    tasks.remove(adapterPosition);
-                    notifyItemRemoved(adapterPosition);
-                    notifyItemRangeChanged(adapterPosition, tasks.size());
+                    int index = tasks.indexOf(task); // Rows may have moved during the animation
+                    if (index < 0) return;
+                    tasks.remove(index);
+                    notifyItemRemoved(index);
                 })
                 .start();
     }

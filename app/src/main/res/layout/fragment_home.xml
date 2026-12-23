@@ -21,29 +21,23 @@
         app:layout_constraintTop_toTopOf="parent">
 
         <TextView
+            style="@style/Text.MindMint.Overline"
             android:id="@+id/welcomeTxt"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="15dp"
-            android:fontFamily="@font/poppins_semibold"
-            android:letterSpacing="0.1"
-            android:text="@string/welcome_back"
-            android:textAllCaps="true"
-            android:textColor="?attr/text_tertiary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:text="@string/welcome_back" />
 
         <TextView
+            style="@style/Text.MindMint.ScreenTitle"
             android:id="@+id/greetings"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-light"
-            android:lineSpacingMultiplier="0.8"
             android:text="@string/demo_hello"
-            android:textColor="?attr/text_primary"
-            android:textSize="30sp"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@+id/welcomeTxt" />
+            app:layout_constraintTop_toBottomOf="@+id/welcomeTxt"
+            android:ellipsize="end"
+            android:maxLines="1" />
 
     </LinearLayout>
 
@@ -56,22 +50,6 @@
         app:layout_constraintBottom_toBottomOf="@id/headerContainer"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toTopOf="@id/headerContainer">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/blockerBtn"
-            style="@style/Widget.Material3.Button.IconButton.Filled"
-            android:layout_width="50dp"
-            android:layout_height="50dp"
-            android:layout_marginEnd="8dp"
-            android:background="@drawable/glass_circle"
-            android:padding="5dp"
-            app:backgroundTint="@null"
-            app:icon="@drawable/shield"
-            app:iconGravity="textStart"
-            app:iconTint="?attr/text_primary"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toStartOf="@+id/playPause"
-            app:layout_constraintTop_toTopOf="parent" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/playPause"
@@ -90,6 +68,7 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/reportBtn"
+            android:contentDescription="Send feedback"
             style="@style/Widget.Material3.Button.IconButton.Filled"
             android:layout_width="50dp"
             android:layout_height="50dp"
@@ -140,7 +119,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:layout_marginEnd="8dp"
-            android:text="Permission Required"
+            android:text="Blocking is off"
             android:textColor="?attr/status_error_icon"
             android:textSize="14sp"
             android:textStyle="bold"
@@ -154,7 +133,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:lineSpacingExtra="2dp"
-            android:text="Accessibility permission is required for scroll count, blocking and other stats."
+            android:text="Turn on accessibility access so Mind Mint can block apps and count scrolls."
             android:textColor="?attr/status_error_text"
             android:textSize="12sp"
             app:layout_constraintEnd_toEndOf="@id/tvAlertTitle"
@@ -369,23 +348,29 @@
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
-    <GridLayout
+    <LinearLayout
         android:layout_width="0dp"
         android:layout_height="160dp"
         android:layout_marginStart="10dp"
         android:layout_marginEnd="25dp"
-        android:columnCount="2"
-        android:rowCount="2"
+        android:orientation="vertical"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toEndOf="@+id/focusCard"
         app:layout_constraintTop_toBottomOf="@id/mindCard">
 
+        <LinearLayout
+            android:id="@+id/habitRow1"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
+
         <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/habitTile1"
             android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_rowWeight="1"
-            android:layout_columnWeight="1"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
             android:layout_margin="4dp"
             android:background="@drawable/bg_surface_glass"
             android:elevation="4dp"
@@ -411,6 +396,8 @@
                 android:layout_marginBottom="5dp"
                 android:text="Add Habit"
                 android:textColor="?attr/text_primary"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textSize="12sp"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
@@ -436,9 +423,8 @@
         <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/habitTile2"
             android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_rowWeight="1"
-            android:layout_columnWeight="1"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
             android:layout_margin="4dp"
             android:background="@drawable/bg_surface_glass"
             android:elevation="4dp"
@@ -464,6 +450,8 @@
                 android:layout_marginBottom="5dp"
                 android:text="Hydrate"
                 android:textColor="?attr/text_primary"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textSize="12sp"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
@@ -484,13 +472,21 @@
                 app:layout_constraintTop_toTopOf="parent" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/habitRow2"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/habitTile3"
             android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_rowWeight="1"
-            android:layout_columnWeight="1"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
             android:layout_margin="4dp"
             android:background="@drawable/bg_surface_glass"
             android:elevation="4dp"
@@ -516,6 +512,8 @@
                 android:layout_marginBottom="5dp"
                 android:text="Hydrate"
                 android:textColor="?attr/text_primary"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textSize="12sp"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
@@ -540,9 +538,8 @@
         <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/habitTile4"
             android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_rowWeight="1"
-            android:layout_columnWeight="1"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
             android:layout_margin="4dp"
             android:background="@drawable/bg_surface_glass"
             android:elevation="4dp"
@@ -568,6 +565,8 @@
                 android:layout_marginBottom="5dp"
                 android:text="Hydrate"
                 android:textColor="?attr/text_primary"
+                android:ellipsize="end"
+                android:maxLines="1"
                 android:textSize="12sp"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
@@ -588,8 +587,9 @@
                 app:layout_constraintTop_toTopOf="parent" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
+        </LinearLayout>
 
-    </GridLayout>
+    </LinearLayout>
 
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/taskCard"
@@ -621,13 +621,13 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:layout_marginBottom="8dp"
-                android:drawableEnd="@drawable/ic_right_arrow"
+                app:drawableEndCompat="@drawable/ic_right_arrow"
+                app:drawableTint="?attr/text_primary"
                 android:fontFamily="@font/poppins_semibold"
                 android:gravity="center_vertical"
-                android:text="Upcoming tasks"
+                android:text="@string/upcoming_tasks"
                 android:textColor="?attr/text_primary"
-                android:textSize="20sp"
-                android:textStyle="bold"
+                android:textSize="18sp"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent" />
 
@@ -640,6 +640,21 @@
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/taskHeadingHolder"
                 tools:listitem="@layout/item_task_home" />
+
+            <TextView
+                android:id="@+id/tasksEmptyText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginTop="12dp"
+                android:fontFamily="@font/inter18regular"
+                android:text="@string/home_no_tasks"
+                android:textColor="?attr/text_tertiary"
+                android:textSize="13sp"
+                android:visibility="gone"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toBottomOf="@+id/taskHeadingHolder" />
 
         </androidx.constraintlayout.widget.ConstraintLayout>
 

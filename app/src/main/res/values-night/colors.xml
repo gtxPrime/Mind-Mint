@@ -9,4 +9,8 @@
     <color name="surface_card">#1E1E24</color>
     <color name="glass_circle">#1AFFFFFF</color>
     <color name="text_secondary">#99FFFFFF</color>
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_tertiary">#80FFFFFF</color>
+    <color name="glass_stroke">#0DFFFFFF</color> <!-- 5% white -->
+    <color name="chip_background">#1AFFFFFF</color>
 </resources>

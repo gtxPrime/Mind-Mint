@@ -11,6 +11,15 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.res.Resources;
+import android.os.Build;
+import android.provider.AlarmClock;
+import android.provider.ContactsContract;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.provider.Telephony;
+import android.telecom.TelecomManager;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
@@ -18,8 +27,8 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
+import android.graphics.Rect;
 import android.net.Uri;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -44,14 +53,16 @@ import com.gxdevs.mindmint.Common.IntentActions;
 import com.gxdevs.mindmint.R;
 import com.gxdevs.mindmint.db.MindMintRoomDatabase;
 import com.gxdevs.mindmint.db.entities.BlockedAppEntity;
-import com.gxdevs.mindmint.db.dao.BlockedAppDao;
 import com.gxdevs.mindmint.Receivers.MidnightResetReceiver;
 import com.gxdevs.mindmint.Receivers.NotificationDismissBroadcastReceiver;
-import com.gxdevs.mindmint.Receivers.ServiceResumeReceiver;
 import com.gxdevs.mindmint.Utils.AdultDomainListManager;
 import com.gxdevs.mindmint.Utils.AlarmUtils;
 import com.gxdevs.mindmint.Utils.BlockedSitesManager;
 import com.gxdevs.mindmint.Utils.MintCrystals;
+import com.gxdevs.mindmint.Utils.MidnightResetManager;
+import com.gxdevs.mindmint.Utils.PauseManager;
+import com.gxdevs.mindmint.Utils.SiteMatcher;
+import com.gxdevs.mindmint.Utils.TrustedClock;
 import com.gxdevs.mindmint.Utils.Utils;
 import com.gxdevs.mindmint.Utils.WarningUtils;
 
@@ -67,7 +78,24 @@ import java.util.Set;
 @SuppressLint("AccessibilityPolicy")
 public class AppUsageAccessibilityService extends AccessibilityService {
 
-    private final List<BlockedAppEntity> cachedBlockedApps = new ArrayList<>();
+    /** By package name: this is looked up for every event. */
+    private final Map<String, BlockedAppEntity> cachedBlockedApps = new HashMap<>();
+    private volatile boolean hasFullyBlockedApp;
+
+    /** One thread, so an older list can never overwrite a newer one. */
+    private final java.util.concurrent.ExecutorService reloadExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.atomic.AtomicBoolean reloadQueued =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Several changes in a row share one reload, away from the main thread. */
+    private void reloadBlockedApps() {
+        if (reloadExecutor.isShutdown() || !reloadQueued.compareAndSet(false, true)) return;
+        reloadExecutor.execute(() -> {
+            reloadQueued.set(false); // Before reading: a later change queues another reload
+            loadBlockedAppsFromDb();
+        });
+    }
 
     private void loadBlockedAppsFromDb() {
         try {
@@ -75,7 +103,12 @@ public class AppUsageAccessibilityService extends AccessibilityService {
             List<BlockedAppEntity> apps = db.blockedAppDao().getAllSync();
             synchronized (cachedBlockedApps) {
                 cachedBlockedApps.clear();
-                cachedBlockedApps.addAll(apps);
+                boolean anyFull = false;
+                for (BlockedAppEntity app : apps) {
+                    cachedBlockedApps.put(app.packageName, app);
+                    anyFull |= isFullyBlocked(app);
+                }
+                hasFullyBlockedApp = anyFull;
             }
             Log.d(TAG, "Loaded " + apps.size() + " apps from database for blocking.");
         } catch (Exception e) {
@@ -84,7 +117,6 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     }
 
     private static final String TAG = "AppUsageAccessibilityService";
-    private static final String PREFS_NAME = "AppData";
     // Reuse the Guard service's notification so only one notification is shown
     private static final String FGS_CHANNEL_ID = "mindmint_guard_channel";
     private static final int FGS_NOTIFICATION_ID = 42;
@@ -124,24 +156,14 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     // Admin Guard — App Info page blocker
     public static final String PREF_ADMIN_GUARD_TRUSTED_TOKEN = "pref_admin_guard_trusted_token_ms";
     private static final long ADMIN_GUARD_TOKEN_VALIDITY_MS = 30_000L; // bypass window
-    private static final long ADMIN_GUARD_COOLDOWN_MS = 1_500L; // HOME spam guard
-    private volatile long lastAdminGuardHomeTimeMs = 0L;
-    private static final String PREF_HOME_YT_SWITCH_STATE = "ytSwitchState";
-    private static final String PREF_HOME_INSTA_SWITCH_STATE = "instaSwitchState";
-    private static final String PREF_HOME_SNAP_SWITCH_STATE = "snapSwitchState";
-    private static final String PREF_HOME_FACEBOOK_SWITCH_STATE = "facebookSwitchState";
-    private static final String PREF_HOME_LINKEDIN_SWITCH_STATE = "linkedinSwitchState";
-    private static final String PREF_HOME_REDDIT_SWITCH_STATE = "redditSwitchState";
-    private static final String PREF_HOME_TIKTOK_SWITCH_STATE = "tiktokSwitchState";
-    private static final String PREF_HOME_TWITTER_SWITCH_STATE = "twitterSwitchState";
-    private static final String EXTRA_HOME_YT_SWITCH_ON = "home_yt_switch_on";
-    private static final String EXTRA_HOME_INSTA_SWITCH_ON = "home_insta_switch_on";
-    private static final String EXTRA_HOME_SNAP_SWITCH_ON = "home_snap_switch_on";
+    private static final long ADMIN_GUARD_COOLDOWN_MS = 800L; // HOME spam guard
+    private long lastAdminGuardHomeTimeMs = -ADMIN_GUARD_COOLDOWN_MS;
+    private final Map<String, Set<String>> dangerousActionLabels = new HashMap<>();
 
-    // Preference keys for service notification (not used in original)
     private SharedPreferences sharedPreferences;
-    private SharedPreferences prefs;
+    /** Start of the part of the current session that isn't saved yet, on the {@link #elapsed()} clock. */
     private long startTimeMillis = 0L;
+    private PowerManager powerManager;
     private String currentPackage = null;
     private BroadcastReceiver packageReceiver;
     private BroadcastReceiver overlayCommandReceiver;
@@ -149,15 +171,6 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     private BroadcastReceiver pauseServiceReceiver;
     private SharedPreferences.OnSharedPreferenceChangeListener preferenceChangeListener;
 
-    // --- Variables for Back Pressing ---
-    private boolean isYtHomeSwitchOn = false;
-    private boolean isInstaHomeSwitchOn = false;
-    private boolean isSnapHomeSwitchOn = false;
-    private boolean isFacebookSwitchOn = false;
-    private boolean isLinkedInSwitchOn = false;
-    private boolean isRedditSwitchOn = false;
-    private boolean isTikTokSwitchOn = false;
-    private boolean isTwitterSwitchOn = false;
 
     // --- Variables for Custom Blocking (Focus Mode) ---
     private Set<String> customBlockedApps = new HashSet<>();
@@ -181,8 +194,10 @@ public class AppUsageAccessibilityService extends AccessibilityService {
 
     public static final String PREF_LOCKED_IN_EXTRA_WHITELIST = "pref_locked_in_extra_whitelist";
     private final Set<String> dynamicLauncherPackages = new HashSet<>();
+    private Set<String> essentialPackages = new HashSet<>();
+    private long essentialsLoadedAt;
+    private final Map<String, Boolean> backgroundSystemApps = new HashMap<>();
 
-    private final Map<String, Boolean> systemNavPackageCache = new HashMap<>();
 
     private boolean remindDoomScrollingEnabled;
     private int remindDoomScrollingMinutes;
@@ -205,18 +220,10 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     // --- Variables for Blocking (Wasted Time) & General App Usage ---
     private boolean blockAfterWastedTimeEnabled;
     private float blockAfterWastedTimeHours;
-    private final Map<String, Long> appTotalWastedTimeToday = new HashMap<>(); // For global wasted time blocking & UI
     private boolean blockBrowsersDoomEnabled = false;
     private boolean blockAdultSitesEnabled = false;
 
-    // Cache the most recently checked adult domain and its result
-    private String lastAdultCheckedDomain = null;
-    private boolean lastAdultCheckedBlocked = false;
 
-    // --- Variables for old View Focus system (potentially needs review/cleanup)
-    private final Map<String, Long> currentViewFocusSessionStartTimeMap = new HashMap<>();
-    private final Map<String, Long> appViewFocusAccumulatedTimeTodayMap = new HashMap<>();
-    private String currentViewIdPackage = null;
 
     // --- PeaceCoins Reminder Ignore Tracking ---
     private static final String PREF_REMINDER_IGNORED_COUNT_PREFIX = "reminder_ignored_count_";
@@ -233,25 +240,19 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     private String lastSeenPillPackageName = null;
     private final android.os.Handler scrollPillHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final android.os.Handler timeLimitHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    /** While a tracked app is open: saves its time now and then, and applies limits as they are reached. */
     private final Runnable timeLimitCheckerRunnable = new Runnable() {
         @Override
         public void run() {
-            if (currentPackage != null && serviceStatus) {
-                boolean isLockedInPref = sharedPreferences.getBoolean(FocusService.PREF_IS_LOCKED_IN, false);
-                boolean isFocusRunning = FocusService.isPublicFocusRun || isLockedInPref;
-                boolean isLockedInActive = isFocusRunning && isLockedInPref;
-                boolean isPaused = !isLockedInActive && sharedPreferences.getBoolean("isServicePaused", false);
-
-                if (!isPaused) {
-                    int intensity = sharedPreferences.getInt(com.gxdevs.mindmint.Utils.ChallengeLockManager.PREF_BLOCKER_INTENSITY, 0);
-                    if (intensity == 3 && isDailyLimitExceeded(currentPackage)) {
-                        Log.d(TAG, "timeLimitChecker: limit exceeded for " + currentPackage + " — triggering strict lockout");
-                        triggerStrictLockout(currentPackage);
-                    }
-                }
-                timeLimitHandler.postDelayed(this, 1000);
-            }
+            if (currentPackage == null || !serviceStatus) return;
+            if (elapsed() - startTimeMillis >= USAGE_SAVE_INTERVAL_MS) saveUsage();
+            if (!PauseManager.isPaused(AppUsageAccessibilityService.this)) recheckForeground();
+            timeLimitHandler.removeCallbacks(this);
+            if (currentPackage != null) timeLimitHandler.postDelayed(this, LIMIT_CHECK_INTERVAL_MS);
         }
+    };
+    private final Runnable recheckRunnable = () -> {
+        if (serviceStatus && !PauseManager.isPaused(this)) recheckForeground();
     };
     private final Runnable hideScrollPillRunnable = () -> {
         if (scrollPillOverlayView != null) {
@@ -296,11 +297,16 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     };
 
     private long lastActionTime = 0L;
-    private long lastGoHomeTimeMs = 0L;
+    private long lastGoHomeTimeMs = -GO_HOME_GRACE_MS;
     public static boolean serviceStatus = false;
 
     private final Map<String, Long> lastLockInOverlayTimeMs = new HashMap<>();
-    private static final long LOCK_IN_OVERLAY_DEBOUNCE_MS = 5000L;
+    /** Only covers the moment until the block screen is up. Longer would let the user back into the app. */
+    private static final long LOCK_IN_OVERLAY_DEBOUNCE_MS = 1200L;
+    private static final long GO_HOME_GRACE_MS = 1200L;
+    private static final long USAGE_SAVE_INTERVAL_MS = 30_000L;
+    private static final long LIMIT_CHECK_INTERVAL_MS = 2_000L;
+    private static final long ESSENTIALS_MAX_AGE_MS = 60_000L;
     
     public static final Map<String, Long> packageBypassExpiryTimeMap = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, Long> lastTimeSectionVisibleMap = new java.util.concurrent.ConcurrentHashMap<>();
@@ -308,7 +314,7 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     
     public static void grantBypass(String packageName, int durationMinutes) {
         if (packageName != null) {
-            packageBypassExpiryTimeMap.put(packageName, System.currentTimeMillis() + (long) durationMinutes * 60 * 1000);
+            packageBypassExpiryTimeMap.put(packageName, elapsed() + durationMinutes * 60_000L);
             Log.d(TAG, "Static bypass granted for package: " + packageName + " for " + durationMinutes + " mins");
         }
     }
@@ -316,13 +322,14 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     private boolean isPackageBypassed(String packageName) {
         if (packageName == null) return false;
         Long expiry = packageBypassExpiryTimeMap.get(packageName);
-        if (expiry != null && System.currentTimeMillis() < expiry) {
-            return true;
-        }
-        return false;
+        return expiry != null && elapsed() < expiry;
+    }
+
+    /** Never the wall clock for durations: the user can change it. */
+    private static long elapsed() {
+        return android.os.SystemClock.elapsedRealtime();
     }
     private BroadcastReceiver screenReceiver;
-    private boolean isScreenReceiverRegistered = false;
     public static final String RESTORE_NOTIFICATION = "restore_notification";
     private BroadcastReceiver notificationRestoreReceiver;
 
@@ -331,9 +338,7 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     public void onCreate() {
         super.onCreate();
         sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
-        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
-        BlockedSitesManager.ensureSetsExist(getApplicationContext());
         loadLauncherPackages();
 
         notificationRestoreReceiver = new BroadcastReceiver() {
@@ -347,9 +352,6 @@ public class AppUsageAccessibilityService extends AccessibilityService {
                         } else {
                             // Explicitly stop if toggle turned off and broadcast received
                             stopForeground(true);
-                            if (isScreenReceiverRegistered) {
-                                unregisterScreenReceiver();
-                            }
                             AlarmUtils.cancelAlarm(AppUsageAccessibilityService.this);
                             WarningUtils.remove(AppUsageAccessibilityService.this);
                         }
@@ -363,38 +365,15 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         notiFilter.addAction(ACTION_UPDATE_KEEP_ALIVE);
         ContextCompat.registerReceiver(this, notificationRestoreReceiver, notiFilter,
                 ContextCompat.RECEIVER_NOT_EXPORTED);
-        restoreBlockingState();
 
         pauseServiceReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
                 long pauseDuration = intent.getLongExtra("pause_duration", 0);
-                if (pauseDuration > 0) {
-                    // Bug 3 fix: refuse pause if Lock In session is active at the receiver level
-                    boolean lockedIn = sharedPreferences.getBoolean(FocusService.PREF_IS_LOCKED_IN, false);
-                    if (FocusService.isPublicFocusRun && lockedIn) {
-                        Toast.makeText(context, "You are in focus mode right now.", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    long resumeTime = System.currentTimeMillis() + pauseDuration;
-                    sharedPreferences.edit()
-                            .putBoolean("isServicePaused", true)
-                            .putLong("resumeTime", resumeTime)
-                            .apply();
-                    AlarmManager alarmManager = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-                    Intent resumeIntent = new Intent(context, ServiceResumeReceiver.class);
-                    PendingIntent pendingIntent = PendingIntent.getBroadcast(context, 0, resumeIntent,
-                            PendingIntent.FLAG_IMMUTABLE);
-                    try {
-                        alarmManager.setExact(AlarmManager.RTC_WAKEUP, resumeTime, pendingIntent);
-                    } catch (SecurityException e) {
-                        Toast.makeText(context, "Failed", Toast.LENGTH_SHORT).show();
-                    }
-                } else {
-                    sharedPreferences.edit()
-                            .putBoolean("isServicePaused", false)
-                            .putLong("resumeTime", 0)
-                            .apply();
+                if (pauseDuration <= 0) {
+                    PauseManager.resume(context);
+                } else if (!PauseManager.pause(context, pauseDuration)) {
+                    Toast.makeText(context, "Blocking can't be paused right now.", Toast.LENGTH_SHORT).show();
                 }
             }
         };
@@ -402,8 +381,6 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         ContextCompat.registerReceiver(this, pauseServiceReceiver, pauseFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
 
         loadConfiguration();
-        loadBlockedAppsFromDb();
-        loadTodaysWastedTime();
         loadLastReminderTimestampsForAppTags();
 
         reminderHandler = new Handler(Looper.getMainLooper());
@@ -423,8 +400,9 @@ public class AppUsageAccessibilityService extends AccessibilityService {
                     case PREF_BLOCK_AFTER_WASTED_TIME_HOURS:
                     case PREF_BLOCK_BROWSERS_DOOMSCROLLING_ENABLED:
                     case PREF_BLOCK_ADULT_SITES_ENABLED:
+                    case com.gxdevs.mindmint.Utils.ChallengeLockManager.PREF_BLOCKER_INTENSITY:
+                    case "pref_temp_lock_reminders_enabled":
                         loadConfiguration();
-                        appViewFocusAccumulatedTimeTodayMap.clear(); // Part of old view focus
                         loadLastReminderTimestampsForAppTags();
                         break;
                     case FocusService.PREF_IS_LOCKED_IN:
@@ -437,16 +415,6 @@ public class AppUsageAccessibilityService extends AccessibilityService {
                         if (!scrollCounterEnabled)
                             hideScrollCounterPill(true);
                         break;
-                    case PREF_HOME_YT_SWITCH_STATE:
-                    case PREF_HOME_INSTA_SWITCH_STATE:
-                    case PREF_HOME_SNAP_SWITCH_STATE:
-                    case PREF_HOME_FACEBOOK_SWITCH_STATE:
-                    case PREF_HOME_LINKEDIN_SWITCH_STATE:
-                    case PREF_HOME_REDDIT_SWITCH_STATE:
-                    case PREF_HOME_TIKTOK_SWITCH_STATE:
-                    case PREF_HOME_TWITTER_SWITCH_STATE:
-                        restoreBlockingState();
-                        break;
                 }
             }
         };
@@ -455,7 +423,7 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         packageReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                loadBlockedAppsFromDb();
+                reloadBlockedApps();
                 loadConfiguration();
             }
         };
@@ -466,16 +434,18 @@ public class AppUsageAccessibilityService extends AccessibilityService {
             @Override
             public void onReceive(Context context, Intent intent) {
                 if (intent != null && ACTION_PERFORM_GLOBAL_HOME_FROM_OVERLAY.equals(intent.getAction())) {
-                    lastGoHomeTimeMs = System.currentTimeMillis();
+                    lastGoHomeTimeMs = elapsed();
                     Log.d(TAG, "Received ACTION_PERFORM_GLOBAL_HOME_FROM_OVERLAY. Setting lastGoHomeTimeMs = " + lastGoHomeTimeMs);
                     performThrottledGlobalAction(GLOBAL_ACTION_HOME);
+                    // The app gets no new event if it is still in front, so look again.
+                    recheckSoon(GO_HOME_GRACE_MS + 100);
                 } else if (intent != null && ACTION_PERFORM_GLOBAL_BACK_FROM_OVERLAY.equals(intent.getAction())) {
                     performThrottledGlobalAction(GLOBAL_ACTION_BACK);
                 } else if (intent != null && "com.gxdevs.mindmint.action.APP_BYPASS_GRANTED".equals(intent.getAction())) {
                     String pkg = intent.getStringExtra("package_name");
                     int durationMinutes = intent.getIntExtra("duration_minutes", 10);
                     if (pkg != null) {
-                        packageBypassExpiryTimeMap.put(pkg, System.currentTimeMillis() + (long) durationMinutes * 60 * 1000);
+                        grantBypass(pkg, durationMinutes);
                         Log.d(TAG, "Bypass granted for package: " + pkg + " for " + durationMinutes + " mins");
                     }
                 }
@@ -500,16 +470,78 @@ public class AppUsageAccessibilityService extends AccessibilityService {
                 ContextCompat.RECEIVER_NOT_EXPORTED);
 
         scheduleMidnightReset();
+        registerScreenReceiver();
     }
 
     private void loadLauncherPackages() {
-        Intent intent = new Intent(Intent.ACTION_MAIN);
-        intent.addCategory(Intent.CATEGORY_HOME);
-        List<ResolveInfo> resolveInfos = getPackageManager().queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
-        for (ResolveInfo info : resolveInfos) {
-            if (info.activityInfo != null && info.activityInfo.packageName != null) {
-                dynamicLauncherPackages.add(info.activityInfo.packageName);
+        PackageManager pm = getPackageManager();
+        ResolveInfo home = pm.resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                PackageManager.MATCH_DEFAULT_ONLY);
+        // "android" is the "choose an app" dialog, shown while no default is set
+        if (home != null && home.activityInfo != null && !"android".equals(home.activityInfo.packageName)) {
+            dynamicLauncherPackages.add(home.activityInfo.packageName);
+        }
+        addSystemHandlers(dynamicLauncherPackages, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME));
+        dynamicLauncherPackages.remove("com.android.settings"); // Has a placeholder home screen for startup
+
+        Set<String> found = new HashSet<>();
+        TelecomManager telecom = getSystemService(TelecomManager.class);
+        if (telecom != null) {
+            found.add(telecom.getDefaultDialerPackage());
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) found.add(telecom.getSystemDialerPackage());
+        }
+        found.add(Telephony.Sms.getDefaultSmsPackage(this));
+        String keyboard = Settings.Secure.getString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+        if (keyboard != null) found.add(keyboard.split("/")[0]);
+        addSystemHandlers(found, new Intent(Intent.ACTION_DIAL));
+        addSystemHandlers(found, new Intent(Intent.ACTION_VIEW).setType(ContactsContract.Contacts.CONTENT_TYPE));
+        addSystemHandlers(found, new Intent(MediaStore.ACTION_IMAGE_CAPTURE));
+        addSystemHandlers(found, new Intent(AlarmClock.ACTION_SHOW_ALARMS));
+        found.remove(null);
+        essentialPackages = found;
+        essentialsLoadedAt = elapsed();
+    }
+
+    /** Only preinstalled apps: anybody can write an app that claims to be a camera. */
+    private void addSystemHandlers(Set<String> into, Intent intent) {
+        for (ResolveInfo info : getPackageManager().queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)) {
+            if (info.activityInfo != null && isSystemApp(info.activityInfo.packageName)) {
+                into.add(info.activityInfo.packageName);
             }
+        }
+    }
+
+    private boolean isSystemApp(String packageName) {
+        try {
+            return (getPackageManager().getApplicationInfo(packageName, 0).flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Keyboard, status bar, launcher, phone and the like. Matched by what the app really is, because
+     * matching words in its name let ordinary apps through ("ime" is in "anime" and "crimes").
+     */
+    private boolean isEssentialPackage(String packageName) {
+        if (LOCKED_IN_ESSENTIAL_WHITELIST.contains(packageName)) return true;
+        if (elapsed() - essentialsLoadedAt > ESSENTIALS_MAX_AGE_MS) {
+            loadLauncherPackages(); // The default apps may have changed
+            backgroundSystemApps.clear();
+        }
+        if (dynamicLauncherPackages.contains(packageName) || essentialPackages.contains(packageName)) return true;
+        return backgroundSystemApps.computeIfAbsent(packageName, this::isBackgroundSystemApp);
+    }
+
+    /** Parts of the system that can't be opened like an app, such as permission dialogs. */
+    private boolean isBackgroundSystemApp(String packageName) {
+        try {
+            ApplicationInfo info = getPackageManager().getApplicationInfo(packageName, 0);
+            return (info.flags & ApplicationInfo.FLAG_SYSTEM) != 0
+                    && getPackageManager().getLaunchIntentForPackage(packageName) == null;
+        } catch (PackageManager.NameNotFoundException e) {
+            // Hidden from us by Android. The manifest makes every app with an icon visible, so this has none.
+            return true;
         }
     }
 
@@ -518,7 +550,6 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         serviceStatus = true;
         super.onServiceConnected();
 
-        restoreBlockingState();
         loadBlockedAppsFromDb();
         updateAddonsState();
         loadLastReminderTimestampsForAppTags();
@@ -533,116 +564,31 @@ public class AppUsageAccessibilityService extends AccessibilityService {
             }
         }
 
-        String foregroundPackageName = getForegroundPackageName();
-        if (foregroundPackageName != null && Utils.ALL_PACKAGES.containsKey(foregroundPackageName)) {
-            if (!foregroundPackageName.equals(this.currentPackage) || this.startTimeMillis == 0L) {
-                this.currentPackage = foregroundPackageName;
-                this.startTimeMillis = System.currentTimeMillis();
-                if (blockAfterWastedTimeEnabled && !appTotalWastedTimeToday.containsKey(this.currentPackage)) {
-                    appTotalWastedTimeToday.put(this.currentPackage,
-                            (long) sharedPreferences.getInt(this.currentPackage + "_time", 0));
-                }
-                timeLimitHandler.removeCallbacks(timeLimitCheckerRunnable);
-                timeLimitHandler.postDelayed(timeLimitCheckerRunnable, 1000);
-            }
-        } else {
-            if (this.currentPackage != null || this.startTimeMillis != 0L) {
-                this.currentPackage = null;
-                this.startTimeMillis = 0L;
-                timeLimitHandler.removeCallbacks(timeLimitCheckerRunnable);
-            }
-        }
-    }
-
-    private void ensurePreferenceStores() {
-        if (sharedPreferences == null) {
-            sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
-        }
-        if (prefs == null) {
-            prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        }
-    }
-
-    private void restoreBlockingState() {
-        ensurePreferenceStores();
-        isYtHomeSwitchOn    = sharedPreferences.getBoolean(PREF_HOME_YT_SWITCH_STATE, false);
-        isInstaHomeSwitchOn = sharedPreferences.getBoolean(PREF_HOME_INSTA_SWITCH_STATE, false);
-        isSnapHomeSwitchOn  = sharedPreferences.getBoolean(PREF_HOME_SNAP_SWITCH_STATE, false);
-        isFacebookSwitchOn  = sharedPreferences.getBoolean(PREF_HOME_FACEBOOK_SWITCH_STATE, false);
-        isLinkedInSwitchOn  = sharedPreferences.getBoolean(PREF_HOME_LINKEDIN_SWITCH_STATE, false);
-        isRedditSwitchOn    = sharedPreferences.getBoolean(PREF_HOME_REDDIT_SWITCH_STATE, false);
-        isTikTokSwitchOn    = sharedPreferences.getBoolean(PREF_HOME_TIKTOK_SWITCH_STATE, false);
-        isTwitterSwitchOn   = sharedPreferences.getBoolean(PREF_HOME_TWITTER_SWITCH_STATE, false);
-    }
-
-    /**
-     * Returns true when the home-screen switch for the given appTag is ON (i.e. the
-     * app is being blocked).
-     */
-    private boolean isAppTagBlocked(String appTag) {
-        if (appTag == null)
-            return false;
-        return switch (appTag) {
-            case "yt"        -> isYtHomeSwitchOn;
-            case "insta"     -> isInstaHomeSwitchOn;  // covers instagram.lite too
-            case "snap"      -> isSnapHomeSwitchOn;
-            case "facebook"  -> isFacebookSwitchOn;
-            case "linkedin"  -> isLinkedInSwitchOn;
-            case "reddit"    -> isRedditSwitchOn;
-            case "tiktok"    -> isTikTokSwitchOn;
-            case "twitter"   -> isTwitterSwitchOn;
-            default          -> false;
-        };
-    }
-
-    private void updateBlockingStateFromIntent(Intent intent) {
-        restoreBlockingState();
-        if (intent == null) {
-            return;
-        }
-
-        Bundle bundle = intent.getExtras();
-        if (bundle == null) {
-            return;
-        }
-
-        if (bundle.containsKey(EXTRA_HOME_YT_SWITCH_ON)) {
-            isYtHomeSwitchOn = bundle.getBoolean(EXTRA_HOME_YT_SWITCH_ON, isYtHomeSwitchOn);
-        }
-        if (bundle.containsKey(EXTRA_HOME_INSTA_SWITCH_ON)) {
-            isInstaHomeSwitchOn = bundle.getBoolean(EXTRA_HOME_INSTA_SWITCH_ON, isInstaHomeSwitchOn);
-        }
-        if (bundle.containsKey(EXTRA_HOME_SNAP_SWITCH_ON)) {
-            isSnapHomeSwitchOn = bundle.getBoolean(EXTRA_HOME_SNAP_SWITCH_ON, isSnapHomeSwitchOn);
-        }
+        trackForeground(getForegroundPackageName());
+        // Whatever ended while the service was off
+        FocusService.restoreIfNeeded(this);
+        PauseManager.restoreAlarm(this);
+        MidnightResetManager.checkAndPerformReset(this);
+        WarningUtils.remove(this);
+        recheckSoon(500);
     }
 
     private void updateAddonsState() {
         boolean shouldKeepAlive = isKeepAlive(this);
         if (shouldKeepAlive) {
             startForegroundProtection();
-            if (!isScreenReceiverRegistered) {
-                registerScreenReceiver();
-            }
             AlarmUtils.scheduleAlarm(this);
         } else {
             stopForeground(true);
-            if (isScreenReceiverRegistered) {
-                unregisterScreenReceiver();
-            }
             AlarmUtils.cancelAlarm(this);
             WarningUtils.remove(this);
         }
     }
 
     private void unregisterScreenReceiver() {
-        if (screenReceiver != null) {
-            try {
-                unregisterReceiver(screenReceiver);
-            } catch (Exception e) {
-                isScreenReceiverRegistered = false;
-            }
-        }
+        if (screenReceiver == null) return;
+        unregisterReceiver(screenReceiver);
+        screenReceiver = null;
     }
 
     private void registerScreenReceiver() {
@@ -650,18 +596,19 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_USER_PRESENT);
-
-        if (screenReceiver != null) {
-            return;
-        }
         screenReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                Log.d(TAG, "onReceive: screenReceiver");
+                if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                    trackForeground(null); // Time with the screen off isn't screen time
+                    endReminderViewSession(currentAppTagForReminderViewTracking);
+                } else {
+                    trackForeground(getForegroundPackageName());
+                    recheckSoon(300);
+                }
             }
         };
-        registerReceiver(screenReceiver, filter);
-        isScreenReceiverRegistered = true;
+        ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
     private void startForegroundProtection() {
@@ -694,11 +641,11 @@ public class AppUsageAccessibilityService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
-        processViewFocusEndIfActive(currentViewIdPackage); // Old view focus system
     }
 
     @Override
     public void onDestroy() {
+        reloadExecutor.shutdown();
         serviceStatus = false;
 
         unregisterScreenReceiver();
@@ -727,13 +674,7 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         if (sharedPreferences != null && preferenceChangeListener != null) {
             sharedPreferences.unregisterOnSharedPreferenceChangeListener(preferenceChangeListener);
         }
-        if (currentPackage != null && Utils.ALL_PACKAGES.containsKey(currentPackage) && startTimeMillis != 0L) {
-            long endTimeMillis = System.currentTimeMillis();
-            int timeSpent = (int) Math.max(0L, (endTimeMillis - startTimeMillis) / 1000L);
-            updateAppTimeSpent(currentPackage, timeSpent);
-        }
-        clearCurrentPackageTracking();
-        processViewFocusEndIfActive(currentViewIdPackage); // Old view focus system
+        trackForeground(null);
 
         // Clear pending tasks
         hideScrollCounterPill(true);
@@ -748,285 +689,199 @@ public class AppUsageAccessibilityService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        AccessibilityNodeInfo rootNode = null;
+        AccessibilityNodeInfo root = null;
         try {
-            boolean isLockedInPref = sharedPreferences.getBoolean(FocusService.PREF_IS_LOCKED_IN, false);
-            boolean isFocusRunning = FocusService.isPublicFocusRun || isLockedInPref;
-            boolean isLockedInActive = isFocusRunning && isLockedInPref;
+            if (powerManager == null) powerManager = getSystemService(PowerManager.class);
+            if (!powerManager.isInteractive()) return;
 
-            if (!isLockedInActive && sharedPreferences.getBoolean("isServicePaused", false)) {
-                return;
+            int type = event.getEventType();
+            String eventPackage = event.getPackageName() != null ? event.getPackageName().toString() : null;
+            boolean windowChanged = type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED;
+
+            // Comes first: pausing the blocker must not open the way to uninstalling the app.
+            if (eventPackage != null && type != AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+                handleAdminProtectionGuard(eventPackage);
             }
-            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm != null && !pm.isInteractive())
-                return;
-            String eventPackageName = event.getPackageName() != null ? event.getPackageName().toString() : null;
-            int eventType = event.getEventType();
-
-            if (eventPackageName != null
-                    && (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                            || eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
-                handleAdminProtectionGuard(eventPackageName);
-                if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                    manageFrictionSessions(eventPackageName);
-                }
-            }
-
-            if (!isLockedInActive || isPackageAllowedInLockedIn(eventPackageName)) {
-                handleScrollCounting(event);
-            }
-            boolean isBlockerEvent = (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                    || eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-                    || eventType == AccessibilityEvent.TYPE_VIEW_CLICKED
-                    || eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED);
-            if (isBlockerEvent && eventPackageName != null && !eventPackageName.equals(getPackageName())) {
-                if (isFocusRunning) {
-                    rootNode = getRootInActiveWindow();
-                    if (rootNode != null) {
-                        CharSequence activePkgSequence = rootNode.getPackageName();
-                        if (activePkgSequence != null) {
-                            String activePkg = activePkgSequence.toString();
-                            if (!activePkg.equals(eventPackageName) && !activePkg.equals(getPackageName())) {
-                                rootNode.recycle();
-                                rootNode = null;
-                                return; // Ignore spurious background event
-                            }
-                        }
-                    }
-
-                    long now = System.currentTimeMillis();
-
-                    if (isLockedInPref) {
-                        boolean allowed = isPackageAllowedInLockedIn(eventPackageName);
-                        if (!allowed) {
-                            if (isPackageBypassed(eventPackageName)) {
-                                return; // Bypassed
-                            }
-                            if (System.currentTimeMillis() - lastGoHomeTimeMs < 1500) {
-                                Log.d(TAG, "Suppressed locked-in overlay for '" + eventPackageName + "' due to cancel/go home.");
-                                return;
-                            }
-                            Long lastTime = lastLockInOverlayTimeMs.get(eventPackageName);
-                            if (lastTime == null || (now - lastTime) > LOCK_IN_OVERLAY_DEBOUNCE_MS) {
-                                lastLockInOverlayTimeMs.put(eventPackageName, now);
-                                Intent intent = buildBlockingIntent(eventPackageName, "none", true);
-                                startActivity(intent);
-                                resetUsageAndTimersForPackage(eventPackageName);
-                            }
-                            return;
-                        }
-                    } else if (customBlockedApps != null && customBlockedApps.contains(eventPackageName)) {
-                        if (isPackageBypassed(eventPackageName)) {
-                            return; // Bypassed
-                        }
-                        if (System.currentTimeMillis() - lastGoHomeTimeMs < 1500) {
-                            Log.d(TAG, "Suppressed custom blocked app overlay for '" + eventPackageName + "' due to cancel/go home.");
-                            return;
-                        }
-                        Long lastTime = lastLockInOverlayTimeMs.get(eventPackageName);
-                        if (lastTime == null || (now - lastTime) > LOCK_IN_OVERLAY_DEBOUNCE_MS) {
-                            lastLockInOverlayTimeMs.put(eventPackageName, now);
-                            Intent intent = buildBlockingIntent(eventPackageName, "none", true);
-                            startActivity(intent);
-                            resetUsageAndTimersForPackage(eventPackageName);
-                        }
-                        return;
-                    }
-                } else {
-                    if (rootNode == null) {
-                        rootNode = getRootInActiveWindow();
-                    }
-                    checkBlockerPipeline(eventPackageName, rootNode);
-                }
-            }
-
-            rootNode = getRootInActiveWindow();
-            if (rootNode == null) {
-                AccessibilityNodeInfo source = event.getSource();
-                if (source != null) {
-                    AccessibilityNodeInfo current = AccessibilityNodeInfo.obtain(source);
-                    AccessibilityNodeInfo parent = current.getParent();
-                    while (parent != null) {
-                        current.recycle();
-                        current = parent;
-                        parent = current.getParent();
-                    }
-                    rootNode = current;
-                    source.recycle();
-                }
-            }
-            
-            // 1. Manage Scroll Counter Pill (runs on all event types, including scroll)
-            if (scrollCounterEnabled && eventPackageName != null) {
-                String appTagForPill = getAppTagFromAllPackages(eventPackageName);
-                
-                // Fallback to active/foreground window package if event is from background/overlay
-                if (appTagForPill == null && rootNode != null) {
-                    CharSequence activePkg = rootNode.getPackageName();
-                    if (activePkg != null) {
-                        String activePkgStr = activePkg.toString();
-                        appTagForPill = getAppTagFromAllPackages(activePkgStr);
-                        if (appTagForPill != null) {
-                            eventPackageName = activePkgStr;
-                        }
-                    }
-                }
-
-                if (appTagForPill != null) {
-                    String pillViewId = getReminderViewIdForAppTag(appTagForPill);
-                    boolean isPillViewVisible = pillViewId != null && isReminderViewVisible(rootNode, eventPackageName, pillViewId);
-                    
-                    if ("insta".equals(appTagForPill) && isPillViewVisible && isInstaCommentSectionVisible(rootNode, eventPackageName)) {
-                        isPillViewVisible = false;
-                    }
-                    
-                    if (isPillViewVisible) {
-                        showScrollCounterPill(appTagForPill, eventPackageName);
-                    } else {
-                        hideScrollCounterPill(false);
-                    }
-                } else {
-                    hideScrollCounterPill(false);
-                }
-            } else if (scrollCounterEnabled) {
+            if (PauseManager.isPaused(this)) {
+                trackForeground(null);
                 hideScrollCounterPill(false);
+                return;
             }
 
-            // 2. Manage Doom Scrolling Reminders
-            if (eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-                if (remindDoomScrollingEnabled) {
-                    String activeAppTagNow = null;
-                    String activeReminderViewIdNow = null;
-                    boolean isTrackedViewVisibleNow = false;
+            // Most content changes come from apps nothing has to be done for. Don't read their screens.
+            if (!windowChanged && !isInteresting(eventPackage)) return;
 
-                    if (eventPackageName != null) {
-                        String appTagForEvent = getAppTagFromAllPackages(eventPackageName);
-                        if (appTagForEvent != null) {
-                            // Reminder view tracking: still requires restriction + view visible
-                            BlockedAppEntity config = getBlockedAppConfig(eventPackageName);
-                            if (config != null && config.isRestricted) {
-                                String reminderViewId = getReminderViewIdForAppTag(appTagForEvent);
-                                if (reminderViewId != null) {
-                                    if (isReminderViewVisible(rootNode, eventPackageName, reminderViewId)) {
-                                        activeAppTagNow = appTagForEvent;
-                                        activeReminderViewIdNow = reminderViewId;
-                                        isTrackedViewVisibleNow = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
+            root = getRootInActiveWindow();
+            // What counts is the app on the screen. Events can come from apps in the background.
+            String activePackage = root != null && root.getPackageName() != null
+                    ? root.getPackageName().toString()
+                    : type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ? eventPackage : null;
 
-                    String previouslyTrackedAppTag = currentAppTagForReminderViewTracking;
-
-                    if (isTrackedViewVisibleNow) {
-                        if (!activeAppTagNow.equals(previouslyTrackedAppTag)) {
-                            if (previouslyTrackedAppTag != null) {
-                                endReminderViewSession(previouslyTrackedAppTag);
-                            }
-                            startReminderViewSession(activeAppTagNow, activeReminderViewIdNow);
-                        } else {
-                            if (!activeRunnables.containsKey(activeAppTagNow)) {
-                                startReminderViewSession(activeAppTagNow, activeReminderViewIdNow);
-                            }
-                        }
-                    } else {
-                        if (previouslyTrackedAppTag != null) {
-                            endReminderViewSession(previouslyTrackedAppTag);
-                        }
-                    }
-                }
-                if (eventPackageName == null) {
-                    hideScrollCounterPill(false);
-                    if (currentPackage != null && Utils.ALL_PACKAGES.containsKey(currentPackage)
-                            && startTimeMillis != 0L) {
-                        long endTimeMillis = System.currentTimeMillis();
-                        int timeSpent = (int) Math.max(0L, (endTimeMillis - startTimeMillis) / 1000L);
-                        updateAppTimeSpent(currentPackage, timeSpent);
-                    }
-                    if (currentAppTagForReminderViewTracking != null) {
-                        endReminderViewSession(currentAppTagForReminderViewTracking);
-                    }
-                    clearCurrentPackageTracking();
-                    processViewFocusEndIfActive(currentViewIdPackage); // Old view focus system
-                    return;
-                }
-            }
-
-            // --- Browser blocking (user list) and adult sites block ---
-            if (blockBrowsersDoomEnabled || blockAdultSitesEnabled) {
-                tryBlockBrowser(eventPackageName, rootNode);
-            }
-
-            // --- General App Usage Time Tracking & Window State Changes ---
-            if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { // NEW CONDITION (Scroll is handled above)
-                if (!eventPackageName.equals(currentPackage)) {
-                    if (currentPackage != null && Utils.ALL_PACKAGES.containsKey(currentPackage)
-                            && startTimeMillis != 0L) {
-                        long endTimeMillis = System.currentTimeMillis();
-                        int timeSpent = (int) Math.max(0L, (endTimeMillis - startTimeMillis) / 1000L);
-                        updateAppTimeSpent(currentPackage, timeSpent);
-                    }
-                    processViewFocusEndIfActive(currentPackage); // Old view focus system
-
-                    if (Utils.ALL_PACKAGES.containsKey(eventPackageName)) {
-                        currentPackage = eventPackageName;
-                        startTimeMillis = System.currentTimeMillis();
-                        if (blockAfterWastedTimeEnabled && !appTotalWastedTimeToday.containsKey(currentPackage)) {
-                            appTotalWastedTimeToday.put(currentPackage,
-                                    (long) sharedPreferences.getInt(currentPackage + "_time", 0));
-                        }
-                        timeLimitHandler.removeCallbacks(timeLimitCheckerRunnable);
-                        timeLimitHandler.postDelayed(timeLimitCheckerRunnable, 1000);
-                    } else {
-                        clearCurrentPackageTracking();
-                    }
-                } else { // Same package
-                    if (Utils.ALL_PACKAGES.containsKey(currentPackage)) {
-                        if (startTimeMillis == 0L) { // If it was cleared, restart
-                            startTimeMillis = System.currentTimeMillis();
-                            timeLimitHandler.removeCallbacks(timeLimitCheckerRunnable);
-                            timeLimitHandler.postDelayed(timeLimitCheckerRunnable, 1000);
-                        }
-                    } else { // Should not happen if currentPackage is set, but good for safety
-                        clearCurrentPackageTracking();
-                        processViewFocusEndIfActive(currentViewIdPackage); // Old view focus system
+            if (windowChanged) {
+                TrustedClock.now(this); // Keeps a record of time passing, for the next reboot
+                if (activePackage != null) {
+                    manageFrictionSessions(activePackage);
+                    // A keyboard or the notification shade on top doesn't end the app's session
+                    if (isTracked(activePackage) || !isEssentialPackage(activePackage)
+                            || dynamicLauncherPackages.contains(activePackage)) {
+                        trackForeground(activePackage);
                     }
                 }
             }
+            if (activePackage != null && enforce(activePackage, root)) return;
+            if (windowChanged && enforceOtherWindows(activePackage)) return;
 
-            if (currentAppTagForReminderViewTracking != null) {
-                assert eventPackageName != null;
-                if (!eventPackageName.equals(getPackageForAppTag(currentAppTagForReminderViewTracking))) {
-                    String appTagToEnd = currentAppTagForReminderViewTracking;
-                    if (reminderViewSessionStartTimeMs.containsKey(appTagToEnd)) {
-                        Long sessionStartTimeValue = reminderViewSessionStartTimeMs.remove(appTagToEnd);
-                        long sessionStartTime = sessionStartTimeValue != null ? sessionStartTimeValue : 0L;
-                        long sessionDuration = System.currentTimeMillis() - sessionStartTime;
-                        if (sessionDuration > 0) {
-                            Long previouslyAccumulatedValue = reminderViewAccumulatedTimeCurrentCycleMs
-                                    .get(appTagToEnd);
-                            long previouslyAccumulated = previouslyAccumulatedValue != null ? previouslyAccumulatedValue
-                                    : 0L;
-                            long newAccumulatedTime = previouslyAccumulated + sessionDuration;
-                            reminderViewAccumulatedTimeCurrentCycleMs.put(appTagToEnd, newAccumulatedTime);
-                        }
-                    }
-                }
-            }
+            handleScrollCounting(event, activePackage, root);
+            updateScrollPill(activePackage, root);
+            if (type != AccessibilityEvent.TYPE_VIEW_SCROLLED) updateReminderSession(activePackage, root);
+            if (isWebBlockingOn()) tryBlockBrowser(activePackage, root);
         } catch (Exception e) {
             Log.e(TAG, "Error processing accessibility event", e);
         } finally {
-            // Recycle the root node once at the end
-            if (rootNode != null) {
-                rootNode.recycle();
-            }
+            if (root != null) root.recycle();
         }
     }
 
-    private void handleScrollCounting(AccessibilityEvent event) {
-        String packageName = event.getPackageName() != null ? event.getPackageName().toString() : null;
-        if (packageName == null) {
+    private static boolean isFocusRunning(SharedPreferences prefs) {
+        return FocusService.isPublicFocusRun || prefs.getBoolean(FocusService.PREF_IS_LOCKED_IN, false);
+    }
+
+    private boolean isInteresting(String packageName) {
+        if (packageName == null) return false;
+        return isTracked(packageName) || isFocusRunning(sharedPreferences)
+                || (isWebBlockingOn() && isBrowserPackage(packageName, this));
+    }
+
+    private boolean isWebBlockingOn() {
+        return blockBrowsersDoomEnabled || blockAdultSitesEnabled || hasFullyBlockedApp;
+    }
+
+    /** Apps whose screen time is counted: the known social apps and everything the user has blocked. */
+    private boolean isTracked(String packageName) {
+        if (Utils.ALL_PACKAGES.containsKey(packageName)) return true;
+        BlockedAppEntity config = getBlockedAppConfig(packageName);
+        return config != null && config.isRestricted;
+    }
+
+    /** Saves the time of the app shown until now and starts counting for the new one, if it is tracked. */
+    private void trackForeground(@Nullable String packageName) {
+        if (packageName != null && packageName.equals(currentPackage)) return;
+        saveUsage();
+        clearCurrentPackageTracking();
+        if (packageName == null || !isTracked(packageName)) return;
+        currentPackage = packageName;
+        startTimeMillis = elapsed();
+        timeLimitHandler.postDelayed(timeLimitCheckerRunnable, LIMIT_CHECK_INTERVAL_MS);
+    }
+
+    private void saveUsage() {
+        if (currentPackage == null) return;
+        long seconds = (elapsed() - startTimeMillis) / 1000L;
+        if (seconds <= 0) return;
+        startTimeMillis += seconds * 1000L;
+        updateAppTimeSpent(currentPackage, (int) seconds);
+    }
+
+    private void recheckSoon(long delayMs) {
+        timeLimitHandler.removeCallbacks(recheckRunnable);
+        timeLimitHandler.postDelayed(recheckRunnable, delayMs);
+    }
+
+    private void recheckForeground() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return;
+        try {
+            if (root.getPackageName() != null) enforce(root.getPackageName().toString(), root);
+        } finally {
+            root.recycle();
+        }
+    }
+
+    /** Split screen and picture-in-picture: the blocked app can be visible without being the active one. */
+    private boolean enforceOtherWindows(@Nullable String activePackage) {
+        Rect ownScreen = new Rect();
+        Rect bounds = new Rect();
+        for (AccessibilityWindowInfo window : getWindows()) { // Topmost first
+            if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = window.getRoot();
+            if (root == null) continue;
+            try {
+                String name = String.valueOf(root.getPackageName());
+                window.getBoundsInScreen(bounds);
+                if (name.equals(getPackageName())) {
+                    ownScreen.union(bounds);
+                    continue;
+                }
+                // Behind our translucent block screen: starting that again would restart its countdown.
+                if (window.isActive() || name.equals(activePackage) || ownScreen.contains(bounds)) continue;
+                if (enforce(name, root)) return true;
+            } finally {
+                root.recycle();
+            }
+        }
+        return false;
+    }
+
+    /** @return true when the app is blocked and nothing else needs to be done for this event */
+    private boolean enforce(String packageName, @Nullable AccessibilityNodeInfo root) {
+        if (packageName.equals(getPackageName())) return false;
+        if (elapsed() - lastGoHomeTimeMs < GO_HOME_GRACE_MS) return false;
+
+        boolean lockedIn = sharedPreferences.getBoolean(FocusService.PREF_IS_LOCKED_IN, false);
+        boolean blockedByFocus = lockedIn
+                ? !isPackageAllowedInLockedIn(packageName)
+                : FocusService.isPublicFocusRun && customBlockedApps.contains(packageName);
+        if (blockedByFocus) {
+            if (canShowOverlay(packageName)) {
+                resetUsageAndTimersForPackage(packageName);
+                startActivity(buildBlockingIntent(packageName, "none", true));
+            }
+            return true;
+        }
+        return checkBlockerPipeline(packageName, root);
+    }
+
+    private boolean canShowOverlay(String packageName) {
+        Long lastTime = lastLockInOverlayTimeMs.get(packageName);
+        if (lastTime != null && elapsed() - lastTime <= LOCK_IN_OVERLAY_DEBOUNCE_MS) return false;
+        lastLockInOverlayTimeMs.put(packageName, elapsed());
+        return true;
+    }
+
+    private void updateScrollPill(@Nullable String packageName, @Nullable AccessibilityNodeInfo root) {
+        if (!scrollCounterEnabled) return;
+        String appTag = getAppTagFromAllPackages(packageName);
+        String viewId = getReminderViewIdForAppTag(appTag);
+        boolean visible = viewId != null && isReminderViewVisible(root, packageName, viewId)
+                && !("insta".equals(appTag) && isInstaCommentSectionVisible(root, packageName));
+        if (visible) showScrollCounterPill(appTag, packageName);
+        else hideScrollCounterPill(false);
+    }
+
+    /** Apps with several packages share one reminder timer. Apps the user added have their own. */
+    private String reminderKey(String packageName) {
+        String appTag = getAppTagFromAllPackages(packageName);
+        return appTag != null ? appTag : packageName;
+    }
+
+    private void updateReminderSession(@Nullable String packageName, @Nullable AccessibilityNodeInfo root) {
+        if (!remindDoomScrollingEnabled) return;
+        String key = null;
+        BlockedAppEntity config = getBlockedAppConfig(packageName);
+        if (config != null && config.isRestricted) {
+            boolean showing = "full".equals(config.scope)
+                    || isReminderViewVisible(root, packageName, config.sectionViewId);
+            if (showing) key = reminderKey(packageName);
+        }
+        String previous = currentAppTagForReminderViewTracking;
+        if (previous != null && !previous.equals(key)) endReminderViewSession(previous);
+        if (key != null) startReminderViewSession(key, null);
+    }
+
+    private void handleScrollCounting(AccessibilityEvent event, @Nullable String packageName,
+                                      @Nullable AccessibilityNodeInfo rootNode) {
+        if (packageName == null || rootNode == null || !packageName.contentEquals(String.valueOf(event.getPackageName()))) {
             return;
         }
 
@@ -1064,72 +919,37 @@ public class AppUsageAccessibilityService extends AccessibilityService {
                 debounceMs = 2500; // 2.5 sec
                 break;
             default:
-                return;
+                viewId = getReminderViewIdForAppTag(appTag);
+                requiredEventType = AccessibilityEvent.TYPE_VIEW_SCROLLED;
+                debounceMs = 1000;
         }
 
         if (event.getEventType() != requiredEventType) {
             return;
         }
-        AccessibilityNodeInfo rootNode = getRootInActiveWindow();
         
         // --- Special comment protection for Instagram ---
-        if ("insta".equals(appTag) && rootNode != null) {
+        if ("insta".equals(appTag)) {
             boolean commentVisible = isInstaCommentSectionVisible(rootNode, packageName);
             if (commentVisible) {
                 wasInstaCommentSectionOpen = true;
-                rootNode.recycle();
                 return; // Do not count scrolls while comment section is open
             }
             if (wasInstaCommentSectionOpen) {
                 wasInstaCommentSectionOpen = false;
-                lastScrollEventTimestamp.put("insta", System.currentTimeMillis()); // Debounce next immediate event
-                rootNode.recycle();
+                lastScrollEventTimestamp.put("insta", elapsed()); // Debounce next immediate event
                 Log.d(TAG, "Ignored scroll count on closing Instagram comment section.");
                 return;
             }
         }
 
         if (isReminderViewVisible(rootNode, packageName, viewId)) {
-            rootNode.recycle();
-
-            long currentTime = System.currentTimeMillis();
-            Long lastTimeValue = lastScrollEventTimestamp.get(appTag);
-            long lastTime = lastTimeValue != null ? lastTimeValue : 0L;
-            if (currentTime - lastTime > debounceMs) {
-                lastScrollEventTimestamp.put(appTag, currentTime);
+            long lastTime = lastScrollEventTimestamp.getOrDefault(appTag, 0L);
+            if (elapsed() - lastTime > debounceMs) {
+                lastScrollEventTimestamp.put(appTag, elapsed());
                 incrementScrollCount(packageName);
-
-                if (intensity == 3 && isDailyLimitExceeded(packageName)) {
-                    Log.d(TAG, "handleScrollCounting: scroll limit exceeded for " + packageName + " — triggering strict lockout");
-                    triggerStrictLockout(packageName);
-                } else {
-                    AccessibilityNodeInfo freshRoot = getRootInActiveWindow();
-                    if (freshRoot == null) {
-                        AccessibilityNodeInfo source = event.getSource();
-                        if (source != null) {
-                            AccessibilityNodeInfo current = AccessibilityNodeInfo.obtain(source);
-                            AccessibilityNodeInfo parent = current.getParent();
-                            while (parent != null) {
-                                current.recycle();
-                                current = parent;
-                                parent = current.getParent();
-                            }
-                            freshRoot = current;
-                            source.recycle();
-                        }
-                    }
-                    try {
-                        checkBlockerPipeline(packageName, freshRoot);
-                    } finally {
-                        if (freshRoot != null) {
-                            freshRoot.recycle();
-                        }
-                    }
-                }
+                enforce(packageName, rootNode); // This scroll may have reached the limit
             }
-        } else {
-            if (rootNode != null)
-                rootNode.recycle();
         }
     }
 
@@ -1165,130 +985,10 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         sendBroadcast(intent);
     }
 
-    private boolean hasLauncherIntent(String packageName) {
-        if (packageName == null) return false;
-        try {
-            Intent intent = new Intent(Intent.ACTION_MAIN);
-            intent.addCategory(Intent.CATEGORY_LAUNCHER);
-            intent.setPackage(packageName);
-            List<ResolveInfo> activities = getPackageManager().queryIntentActivities(intent, 0);
-            return activities != null && !activities.isEmpty();
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
     private boolean isPackageAllowedInLockedIn(String packageName) {
-        if (packageName == null)
-            return true;
-        if (LOCKED_IN_ESSENTIAL_WHITELIST.contains(packageName))
-            return true;
-        if (dynamicLauncherPackages.contains(packageName))
-            return true;
-        if (isEssentialPackage(packageName))
-            return true;
-        if (isSystemNavigationPackage(packageName))
-            return true;
-
-        // Dynamic system package check: if it is a system package and does not have a launcher activity, allow it.
-        try {
-            ApplicationInfo info = getPackageManager().getApplicationInfo(packageName, 0);
-            boolean isSystem = (info.flags & ApplicationInfo.FLAG_SYSTEM) != 0
-                    || (info.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
-            if (isSystem && !hasLauncherIntent(packageName)) {
-                return true;
-            }
-        } catch (PackageManager.NameNotFoundException ignored) {
-        }
-
-        Set<String> extraWhitelist = sharedPreferences.getStringSet(
-                PREF_LOCKED_IN_EXTRA_WHITELIST, new HashSet<>());
-        return extraWhitelist.contains(packageName);
-    }
-
-    /** Keyword-based check covering all OEM variants of essential system apps. */
-    private static boolean isEssentialPackage(String pkg) {
-        String p = pkg.toLowerCase();
-        return p.contains("dialer")
-                || p.contains("incallui")
-                || p.contains("phone")
-                || p.contains("telecom")
-                || p.contains("contacts")
-                || p.contains("messaging")
-                || p.contains(".mms")
-                || p.contains(".sms")
-                || p.contains("inputmethod")
-                || p.contains("honeyboard")
-                || p.contains("keyboard")
-                || p.contains("gboard")
-                || p.contains("ime")
-                || p.contains("keyguard")
-                || p.contains("lockscreen")
-                || p.contains("guard")
-                || p.contains("engine")
-                || p.contains("gesture")
-                || p.contains("biometrics")
-                || p.contains("overlay")
-                || p.contains("framework")
-                || p.contains("camera")
-                || p.contains("launcher")
-                || p.contains("systemui")
-                || p.contains("system")
-                || p.contains("packageinstaller")
-                || p.contains("permissioncontroller")
-                || p.contains("emergency")
-                || p.contains(".sos")
-                || p.contains("accessibility");
-    }
-
-    private boolean isSystemNavigationPackage(String pkg) {
-        if (pkg == null)
-            return false;
-        Boolean cached = systemNavPackageCache.get(pkg);
-        if (cached != null)
-            return cached;
-
-        boolean nameMatches = isNameMatches(pkg);
-
-        if (!nameMatches) {
-            systemNavPackageCache.put(pkg, false);
-            return false;
-        }
-
-        try {
-            ApplicationInfo info = getPackageManager().getApplicationInfo(pkg, 0);
-            boolean isSystem = (info.flags & ApplicationInfo.FLAG_SYSTEM) != 0
-                    || (info.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
-            if (isSystem) {
-                systemNavPackageCache.put(pkg, true);
-                return true;
-            }
-            String installer = null;
-            try {
-                installer = getPackageManager().getInstallerPackageName(pkg);
-            } catch (Exception ignored) {
-            }
-            boolean oemPreloaded = (installer == null);
-            systemNavPackageCache.put(pkg, oemPreloaded);
-            return oemPreloaded;
-        } catch (PackageManager.NameNotFoundException e) {
-            systemNavPackageCache.put(pkg, false);
-            return false;
-        }
-    }
-
-    private static boolean isNameMatches(String pkg) {
-        String lower = pkg.toLowerCase();
-        return lower.contains("gesture")
-                || lower.contains("sidepad")
-                || lower.contains("edgepad")
-                || lower.contains("edgetouch")
-                || lower.contains("edgepanel")
-                || lower.contains("navigationbar")
-                || lower.contains("navgesture")
-                || lower.contains("navbar")
-                || lower.contains("gesturepad")
-                || lower.contains("quickstep");
+        if (packageName == null || isEssentialPackage(packageName)) return true;
+        Set<String> extraWhitelist = sharedPreferences.getStringSet(PREF_LOCKED_IN_EXTRA_WHITELIST, null);
+        return extraWhitelist != null && extraWhitelist.contains(packageName);
     }
 
     // Admin Guard
@@ -1297,7 +997,8 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         if (pkg == null)
             return false;
         switch (pkg) {
-            case "com.android.settings", "com.samsung.android.settings", "com.miui.settings" -> {
+            case "com.android.settings", "com.samsung.android.settings", "com.miui.settings",
+                 "com.miui.securitycenter", "com.samsung.accessibility" -> {
                 return true;
             }
             case "com.android.settings.applications" -> {
@@ -1319,62 +1020,64 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         return pkg.startsWith("com.") && pkg.endsWith(".settings");
     }
 
-    private boolean isOurAppInfoPageOpen(AccessibilityNodeInfo root, String pkg) {
-        String appName = getString(R.string.app_name);
-        if (viewIdMatchesAppName(root, pkg + ":id/entity_header_title", appName))
-            return true;
-        if (viewIdMatchesAppName(root, pkg + ":id/title", appName))
-            return true;
-        if (viewIdMatchesAppName(root, "com.android.settings:id/admin_name", appName))
-            return true;
-        return textScanFindsAppInfo(root, appName, 6);
-    }
-
-    private boolean viewIdMatchesAppName(AccessibilityNodeInfo root, String viewId, String appName) {
-        List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByViewId(viewId);
-        if (nodes == null || nodes.isEmpty())
-            return false;
-        boolean found = false;
-        for (AccessibilityNodeInfo node : nodes) {
-            if (node != null) {
-                CharSequence text = node.getText();
-                if (!found && text != null && text.toString().trim().equals(appName))
-                    found = true;
-                node.recycle();
-            }
+    /**
+     * True on the pages where this app can be stopped, uninstalled, stripped of its admin rights or
+     * have its accessibility service turned off. Lists that merely mention the app don't count.
+     */
+    private boolean isOurSettingsPage(AccessibilityNodeInfo root, String settingsPackage) {
+        Set<String> texts = new HashSet<>();
+        collectTexts(root, texts);
+        String accessibilityText = normalize(getString(R.string.accessibility_service_description));
+        String adminText = normalize(getString(R.string.device_admin_description));
+        for (String text : texts) {
+            // Only these pages show the descriptions in full
+            if (text.length() > 40 && (accessibilityText.startsWith(text) || text.startsWith(accessibilityText)
+                    || adminText.startsWith(text) || text.startsWith(adminText))) return true;
         }
-        return found;
-    }
-
-    private boolean textScanFindsAppInfo(AccessibilityNodeInfo node, String appName, int depth) {
-        if (node == null || depth < 0)
-            return false;
-        CharSequence text = node.getText();
-        if (text != null) {
-            String t = text.toString().trim();
-            if (t.equalsIgnoreCase(appName)
-                    || t.equalsIgnoreCase("force stop")
-                    || t.equalsIgnoreCase("uninstall")
-                    || t.equalsIgnoreCase("device admin")
-                    || t.equalsIgnoreCase("deactivate"))
-                return true;
-        }
-        CharSequence cd = node.getContentDescription();
-        if (cd != null && cd.toString().trim().equalsIgnoreCase(appName))
-            return true;
-        for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo child = null;
-            try {
-                child = node.getChild(i);
-                if (textScanFindsAppInfo(child, appName, depth - 1))
-                    return true;
-            } catch (Exception ignored) {
-            } finally {
-                if (child != null)
-                    child.recycle();
-            }
+        if (!texts.contains(normalize(getString(R.string.app_name)))) return false;
+        for (String action : dangerousActions(settingsPackage)) {
+            if (texts.contains(action)) return true;
         }
         return false;
+    }
+
+    /** Button labels in the phone's language, read from the settings app itself, plus the English ones. */
+    private Set<String> dangerousActions(String settingsPackage) {
+        Set<String> labels = dangerousActionLabels.get(settingsPackage);
+        if (labels != null) return labels;
+        labels = new HashSet<>(java.util.Arrays.asList("force stop", "uninstall", "deactivate", "remove device admin app",
+                "deactivate this device admin app"));
+        try {
+            Resources resources = getPackageManager().getResourcesForApplication(settingsPackage);
+            for (String name : new String[]{"force_stop", "uninstall_text", "remove_device_admin",
+                    "uninstall_device_admin", "remove_and_uninstall_device_admin", "disable_text"}) {
+                int id = resources.getIdentifier(name, "string", settingsPackage);
+                if (id != 0) labels.add(normalize(resources.getString(id)));
+            }
+        } catch (PackageManager.NameNotFoundException | Resources.NotFoundException e) {
+            Log.w(TAG, "No labels for " + settingsPackage, e);
+        }
+        dangerousActionLabels.put(settingsPackage, labels);
+        return labels;
+    }
+
+    private static String normalize(CharSequence text) {
+        return text.toString().replaceAll("\\s+", " ").trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static void collectTexts(AccessibilityNodeInfo root, Set<String> into) {
+        ArrayDeque<AccessibilityNodeInfo> queue = new ArrayDeque<>();
+        queue.add(root);
+        for (int visited = 0; !queue.isEmpty() && visited < 400; visited++) {
+            AccessibilityNodeInfo node = queue.pollFirst();
+            if (node.getText() != null) into.add(normalize(node.getText()));
+            if (node.getContentDescription() != null) into.add(normalize(node.getContentDescription()));
+            for (int i = 0; i < node.getChildCount(); i++) {
+                AccessibilityNodeInfo child = node.getChild(i);
+                if (child != null) queue.add(child);
+            }
+            if (node != root) node.recycle();
+        }
     }
 
     private void handleAdminProtectionGuard(String eventPackageName) {
@@ -1391,12 +1094,12 @@ public class AppUsageAccessibilityService extends AccessibilityService {
             return;
 
         long tokenTimestamp = sharedPreferences.getLong(PREF_ADMIN_GUARD_TRUSTED_TOKEN, 0L);
-        if (tokenTimestamp > 0L
-                && (System.currentTimeMillis() - tokenTimestamp) < ADMIN_GUARD_TOKEN_VALIDITY_MS) {
+        long tokenAge = System.currentTimeMillis() - tokenTimestamp;
+        if (tokenAge >= 0 && tokenAge < ADMIN_GUARD_TOKEN_VALIDITY_MS) {
             return; // legit in-app navigation, let it through
         }
 
-        long now = System.currentTimeMillis();
+        long now = elapsed();
         if ((now - lastAdminGuardHomeTimeMs) < ADMIN_GUARD_COOLDOWN_MS)
             return;
 
@@ -1405,8 +1108,8 @@ public class AppUsageAccessibilityService extends AccessibilityService {
             root = getRootInActiveWindow();
             if (root == null)
                 return;
-            if (isOurAppInfoPageOpen(root, eventPackageName)
-                    || isDeviceAdminPageOpen(root)) {
+            if (eventPackageName.contentEquals(String.valueOf(root.getPackageName()))
+                    && isOurSettingsPage(root, eventPackageName)) {
                 Log.d(TAG, "AdminGuard: blocked settings page in " + eventPackageName);
                 lastAdminGuardHomeTimeMs = now;
 
@@ -1415,6 +1118,7 @@ public class AppUsageAccessibilityService extends AccessibilityService {
                 // broadcast after its popup timer — no manual HOME call needed here.
                 Intent overlay = new Intent(this, BlockingOverlayDisplayActivity.class);
                 overlay.putExtra(EXTRA_BLOCKED_APP_NAME, getString(R.string.app_name));
+                overlay.putExtra("extra_challenge_type", "none"); // Otherwise a 24-hour lock starts here
                 overlay.putExtra(EXTRA_CUSTOM_SUBTITLE,
                         "Access denied. Disable Prevent Uninstall from Mind Mint settings first.");
                 overlay.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -1430,95 +1134,6 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         } finally {
             if (root != null)
                 root.recycle();
-        }
-    }
-
-    /** True when the current screen looks like the Device Admin management page. */
-    private boolean isDeviceAdminPageOpen(AccessibilityNodeInfo root) {
-        if (root == null)
-            return false;
-        // The Device Admin page shows a button with text "Deactivate" — this is the
-        // clearest unique signal that the user is trying to revoke admin rights.
-        return nodeTreeContainsText(root, "Deactivate", 8)
-                || nodeTreeContainsText(root, "Remove device admin app", 8);
-    }
-
-    private boolean nodeTreeContainsText(AccessibilityNodeInfo node, String target, int depth) {
-        if (node == null || depth < 0)
-            return false;
-        CharSequence text = node.getText();
-        if (text != null && text.toString().trim().equalsIgnoreCase(target))
-            return true;
-        CharSequence cd = node.getContentDescription();
-        if (cd != null && cd.toString().trim().equalsIgnoreCase(target))
-            return true;
-        for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo child = null;
-            try {
-                child = node.getChild(i);
-                if (nodeTreeContainsText(child, target, depth - 1))
-                    return true;
-            } catch (Exception ignored) {
-            } finally {
-                if (child != null)
-                    child.recycle();
-            }
-        }
-        return false;
-    }
-
-    private void handleBackPress(String currentEventPackageName, AccessibilityNodeInfo rootNode,
-            AccessibilityEvent event) {
-        if (rootNode == null)
-            return;
-
-        AccessibilityNodeInfo eventSource = event.getSource();
-        boolean isEventSourceNull = eventSource == null;
-        if (!isEventSourceNull) {
-            eventSource.recycle();
-        }
-        if (isEventSourceNull) {
-            return;
-        }
-
-        String appTag = getAppTagFromAllPackages(currentEventPackageName);
-        if (appTag == null) {
-            return;
-        }
-
-        boolean homeSwitchForAppIsOn;
-        boolean modSwitchForAppIsOn;
-        String viewIdForBackPress;
-
-        switch (appTag) {
-            case "yt":
-                homeSwitchForAppIsOn = isYtHomeSwitchOn;
-                modSwitchForAppIsOn = prefs.getBoolean("YtMod", false);
-                viewIdForBackPress = Utils.YtViewId;
-                break;
-            case "insta":
-                homeSwitchForAppIsOn = isInstaHomeSwitchOn;
-                modSwitchForAppIsOn = prefs.getBoolean("InstaMod", false);
-                viewIdForBackPress = Utils.instaViewId;
-                break;
-            case "snap":
-                homeSwitchForAppIsOn = isSnapHomeSwitchOn;
-                modSwitchForAppIsOn = prefs.getBoolean("SnapMod", false);
-                viewIdForBackPress = Utils.snapViewId;
-                break;
-            default:
-                return;
-        }
-
-        if (!homeSwitchForAppIsOn) {
-            return;
-        }
-
-        // Home switch is ON, proceed with Mod switch logic
-        Map<String, String> packagesToTarget = modSwitchForAppIsOn ? Utils.ALL_PACKAGES : Utils.ORIGINAL_PACKAGES;
-
-        if (appTag.equals(packagesToTarget.get(currentEventPackageName))) {
-            findAndBlockView(rootNode, viewIdForBackPress, currentEventPackageName);
         }
     }
 
@@ -1538,8 +1153,8 @@ public class AppUsageAccessibilityService extends AccessibilityService {
                 return;
             }
 
-            String currentForegroundAppTag = getAppTagFromAllPackages(getForegroundPackageName());
-            if (!appTag.equals(currentForegroundAppTag)) {
+            String currentPackageName = getForegroundPackageName();
+            if (currentPackageName == null || !appTag.equals(reminderKey(currentPackageName))) {
                 Long originalDelayValue = appTagToOriginalDelayMs.get(appTag);
                 long originalDelay = originalDelayValue != null ? originalDelayValue : 0L;
                 Long postTimeValue = appTagToLastPostTimeMs.get(appTag);
@@ -1575,10 +1190,8 @@ public class AppUsageAccessibilityService extends AccessibilityService {
                 return;
             }
 
-            String currentPackageName = getPackageForAppTag(appTag);
-
-            if (currentPackageName != null) {
-                Intent reminderIntent = getIntent(currentPackageName, appTag);
+            {
+                Intent reminderIntent = getIntent(currentPackageName);
                 try {
                     startActivity(reminderIntent);
                     saveLastReminderTimestampForAppTag(appTag, System.currentTimeMillis());
@@ -1593,8 +1206,6 @@ public class AppUsageAccessibilityService extends AccessibilityService {
                 } catch (Exception e) {
                     Log.e(TAG, "ShowReminderRunnable: EXCEPTION starting Reminder activity for " + appTag, e);
                 }
-            } else {
-                appTagToTimeLeftForNextSessionMs.put(appTag, userReminderIntervalMs);
             }
         }
     }
@@ -1690,10 +1301,10 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     }
 
     @NonNull
-    private Intent getIntent(String currentEventPackageName, String appTag) { // Primarily used for Reminders
+    private Intent getIntent(String currentEventPackageName) { // Primarily used for Reminders
         Intent reminderIntent = new Intent(this, BlockingOverlayDisplayActivity.class);
         reminderIntent.putExtra(EXTRA_IS_REMINDER_ONLY, true);
-        reminderIntent.putExtra(EXTRA_BLOCKED_APP_NAME, getAppNameForTag(appTag));
+        reminderIntent.putExtra(EXTRA_BLOCKED_APP_NAME, getAppNameFromPackageManager(currentEventPackageName));
         reminderIntent.putExtra(EXTRA_BLOCKED_PACKAGE_NAME, currentEventPackageName);
         reminderIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         return reminderIntent;
@@ -1736,6 +1347,11 @@ public class AppUsageAccessibilityService extends AccessibilityService {
             case "yt" -> Utils.YtViewId;
             case "insta" -> Utils.instaViewId;
             case "snap" -> Utils.snapViewId;
+            case "facebook" -> Utils.facebookViewId;
+            case "linkedin" -> Utils.linkedinViewId;
+            case "reddit" -> Utils.redditViewId;
+            case "tiktok" -> Utils.tiktokViewId;
+            case "twitter" -> Utils.twitterViewId;
             default -> null;
         };
     }
@@ -1777,58 +1393,24 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         return visible;
     }
 
-    private void handleBlockers(String currentEventPackageName, AccessibilityEvent event) { // This handles
-        // "blockAllFeatures" view
-        // ID blocking
-        boolean blockersGloballyEnabled = sharedPreferences.getBoolean("blockAllFeatures", false);
-        AccessibilityNodeInfo src = event.getSource();
-        boolean hasSource = src != null;
-        if (src != null)
-            src.recycle();
-        if (!blockersGloballyEnabled || !hasSource) {
-            return;
-        }
-
-        String appTag = getAppTagFromAllPackages(currentEventPackageName);
-        String viewIdToBlock = appTag != null ? getReminderViewIdForAppTag(appTag) : null;
-
-        if (viewIdToBlock != null) {
-            AccessibilityNodeInfo root = getRootInActiveWindow();
-            if (root != null) {
-                try {
-                    findAndBlockView(root, viewIdToBlock, currentEventPackageName); // Uses helper
-                } finally {
-                    root.recycle();
-                }
-            }
-        }
-    }
-
     private void launchOverlay(String packageName) { // Used by Global Wasted Time Blocker
         if (isPackageBypassed(packageName)) {
             return;
         }
-        Intent intent = buildBlockingIntent(packageName, false);
+        String challengeType = sharedPreferences.getString(
+                com.gxdevs.mindmint.Utils.ChallengeLockManager.PREF_BLOCKER_CHALLENGE_TYPE, "none");
+        // A 24-hour countdown for one site would name the whole browser, which stays usable.
+        // In Permanent mode there is nothing to solve.
+        if ("oneday".equals(challengeType) || com.gxdevs.mindmint.Utils.ProtectionRules.isPermanent(this)) {
+            challengeType = "none";
+        }
+        Intent intent = buildBlockingIntent(packageName, challengeType, false);
         intent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS);
         try {
             startActivity(intent);
         } catch (Exception e) {
             Log.e(TAG, "EXCEPTION starting blocking screen for " + packageName, e);
         }
-    }
-
-    /**
-     * Returns the correct blocking intent for a given package:
-     *  - "none"   → standard BlockingOverlayDisplayActivity (auto-close + HOME)
-     *  - "oneday" → BlockingOverlayDisplayActivity (24-hour countdown)
-     *  - others   → LockChallengeActivity launched directly (math / scream / breath
-     *               / text / shake / window10). On success the challenge broadcasts
-     *               APP_BYPASS_GRANTED; on cancel it dispatches HOME.
-     */
-    private Intent buildBlockingIntent(String packageName, boolean isFocus) {
-        String challengeType = PreferenceManager.getDefaultSharedPreferences(this)
-                .getString(com.gxdevs.mindmint.Utils.ChallengeLockManager.PREF_BLOCKER_CHALLENGE_TYPE, "none");
-        return buildBlockingIntent(packageName, challengeType, isFocus);
     }
 
     private Intent buildBlockingIntent(String packageName, String challengeType, boolean isFocus) {
@@ -1876,9 +1458,6 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     private void loadConfiguration() {
         if (sharedPreferences == null) {
             sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
-        }
-        if (prefs == null) {
-            prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         }
         customBlockedApps = sharedPreferences.getStringSet(PREF_CUSTOM_BLOCKED_APPS, new HashSet<>());
 
@@ -1932,118 +1511,65 @@ public class AppUsageAccessibilityService extends AccessibilityService {
             activeRunnables.clear();
         }
 
-        if (!remindDoomScrollingEnabled && !blockAfterWastedTimeEnabled) {
-            currentViewFocusSessionStartTimeMap.clear();
-            appViewFocusAccumulatedTimeTodayMap.clear();
-            currentViewIdPackage = null;
+    }
+
+    private void tryBlockBrowser(@Nullable String packageName, @Nullable AccessibilityNodeInfo rootNode) {
+        if (packageName == null || rootNode == null || !isBrowserPackage(packageName, this)) return;
+        if (isPackageBypassed(packageName)) return; // Before going back, or a solved challenge is useless
+
+        String address = tryGetUrlBarText(packageName, rootNode).first;
+        if (address == null || address.isEmpty()) address = findUrlOrDomainFromNodeTreeLimited(rootNode);
+        if (address == null) return;
+
+        boolean blocked = blockBrowsersDoomEnabled && SiteMatcher.isBlocked(address,
+                BlockedSitesManager.getBlockedDomains(this), BlockedSitesManager.getBlockedExactUrls(this),
+                isEdgeOrSamsung(packageName));
+        if (!blocked && blockAdultSitesEnabled) {
+            String host = SiteMatcher.hostOf(address);
+            blocked = host != null && AdultDomainListManager.isAdultHost(this, host);
+        }
+        if (!blocked) blocked = isWebsiteOfBlockedApp(address);
+        if (blocked && canShowOverlay(packageName)) {
+            performThrottledGlobalAction(GLOBAL_ACTION_BACK);
+            launchOverlay(packageName);
+            resetUsageAndTimersForPackage(packageName);
         }
     }
 
-    private void tryBlockBrowser(String packageName, AccessibilityNodeInfo rootNode) {
-        if (packageName == null || rootNode == null)
-            return;
-        boolean isKnownBrowser = Utils.BROWSERS_PACKAGES.containsKey(packageName);
-        if (!isKnownBrowser && !isBrowserPackage(packageName, this))
-            return;
-
-        if (isFirefox(packageName)) {
-            String foundText = findUrlOrDomainFromNodeTreeLimited(rootNode);
-            if (foundText == null || foundText.isEmpty()) {
-                return;
-            }
-            String lowerText = foundText.toLowerCase();
-            String host = AdultDomainListManager.extractHostFromUrlText(lowerText);
-            if (host == null || !host.contains(".")) {
-                return;
-            }
-
-            Set<String> candidateTexts = new HashSet<>();
-            candidateTexts.add(lowerText);
-            Set<String> candidateHosts = new HashSet<>();
-            candidateHosts.add(host);
-
-            if (blockBrowsersDoomEnabled) {
-                if (isBlockedByUserLists(candidateTexts, candidateHosts)) {
-                    performThrottledGlobalAction(GLOBAL_ACTION_BACK);
-                    launchOverlay(packageName);
-                    resetUsageAndTimersForPackage(packageName);
-                    return;
-                }
-            }
-            if (blockAdultSitesEnabled) {
-                boolean isBlocked = AdultDomainListManager.isAdultHost(this, host);
-                if (isBlocked) {
-                    performThrottledGlobalAction(GLOBAL_ACTION_BACK);
-                    launchOverlay(packageName);
-                    resetUsageAndTimersForPackage(packageName);
-                    return;
-                }
-            }
-            // If not blocked, do nothing further for Firefox
-            return;
+    /** An app that is blocked completely can't be used through its website either. */
+    private boolean isWebsiteOfBlockedApp(String address) {
+        if (!hasFullyBlockedApp) return false;
+        List<BlockedAppEntity> apps;
+        synchronized (cachedBlockedApps) {
+            apps = new ArrayList<>(cachedBlockedApps.values());
         }
-
-        Pair<String, Boolean> result = tryGetUrlBarTextWithRetry(packageName, rootNode);
-        String urlText = result.first;
-
-        if (urlText == null || urlText.isEmpty())
-            return;
-
-        String lowerText = urlText.toLowerCase();
-        String host = AdultDomainListManager.extractHostFromUrlText(lowerText);
-        Set<String> candidateTexts = new HashSet<>();
-        candidateTexts.add(lowerText);
-        Set<String> candidateHosts = new HashSet<>();
-        if (host != null && host.contains("."))
-            candidateHosts.add(host);
-
-        // 1) User-defined blocking (no doom fallback)
-        if (blockBrowsersDoomEnabled) {
-            if (isEdgeOrSamsung(packageName)) {
-                if (isBlockedByUserListsEdgeSamsung(candidateTexts, candidateHosts)) {
-                    performThrottledGlobalAction(GLOBAL_ACTION_BACK);
-                    launchOverlay(packageName);
-                    resetUsageAndTimersForPackage(packageName);
-                    return;
-                }
-            } else {
-                if (isBlockedByUserLists(candidateTexts, candidateHosts)) {
-                    performThrottledGlobalAction(GLOBAL_ACTION_BACK);
-                    launchOverlay(packageName);
-                    resetUsageAndTimersForPackage(packageName);
-                    return;
-                }
+        for (BlockedAppEntity app : apps) {
+            if (isFullyBlocked(app) && SiteMatcher.isWebsiteOfApp(address, app.packageName)) {
+                return isOpeningBlocked(app.packageName);
             }
         }
-
-        // 2) Adult sites blocking using URL text only
-        if (blockAdultSitesEnabled && !candidateHosts.isEmpty()) {
-            for (String h : candidateHosts) {
-                boolean shouldCheck = (lastAdultCheckedDomain == null) || !lastAdultCheckedDomain.equals(h);
-                boolean isBlocked = lastAdultCheckedBlocked;
-                if (shouldCheck) {
-                    isBlocked = AdultDomainListManager.isAdultHost(this, h);
-                    lastAdultCheckedDomain = h;
-                    lastAdultCheckedBlocked = isBlocked;
-                }
-                if (isBlocked) {
-                    performThrottledGlobalAction(GLOBAL_ACTION_BACK);
-                    launchOverlay(packageName);
-                    resetUsageAndTimersForPackage(packageName);
-                    return;
-                }
-            }
-        }
+        return false;
     }
 
-    private boolean isFirefox(String packageName) {
-        if (packageName == null)
-            return false;
-        if (packageName.startsWith("org.mozilla.firefox"))
-            return true;
-        if ("org.mozilla.firefox_beta".equals(packageName))
-            return true;
-        return "org.mozilla.fenix".equals(packageName); // Fenix-based Firefox
+    private static boolean isFullyBlocked(BlockedAppEntity app) {
+        return app.isRestricted && "full".equals(app.scope);
+    }
+
+    /** Whether the current level stops a fully blocked app from being opened right now. */
+    private boolean isOpeningBlocked(String packageName) {
+        switch (sharedPreferences.getInt(com.gxdevs.mindmint.Utils.ChallengeLockManager.PREF_BLOCKER_INTENSITY, 0)) {
+            case 1:
+            case 4:
+                return true;
+            case 2:
+                return sharedPreferences.getBoolean("pref_reminder_friction_enabled", false);
+            case 3:
+                return sharedPreferences.getBoolean("pref_temp_lock_friction_enabled", false)
+                        || isDailyLimitExceeded(packageName)
+                        || new com.gxdevs.mindmint.Utils.ChallengeLockManager(this).isBlockerOneDayLockActive(packageName);
+            default:
+                return false;
+        }
     }
 
     @Nullable
@@ -2054,18 +1580,24 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         queue.add(root);
         int visited = 0;
 
-        while (!queue.isEmpty() && visited < 50) {
+        while (!queue.isEmpty() && visited < 200) {
             AccessibilityNodeInfo node = queue.pollFirst();
             if (node == null)
                 continue;
             visited++;
 
+            // The page itself: an address mentioned there isn't the address of the page
+            CharSequence className = node.getClassName();
+            if (className != null && (className.toString().contains("WebView") || className.toString().contains("GeckoView"))) {
+                node.recycle();
+                continue;
+            }
+
             // Examine text-like fields
             CharSequence t = node.getText();
             if (t != null) {
                 String s = t.toString();
-                String host = AdultDomainListManager.extractHostFromUrlText(s.toLowerCase());
-                if (host != null && host.contains(".")) {
+                if (SiteMatcher.hostOf(s) != null) {
                     node.recycle();
                     return s;
                 }
@@ -2073,8 +1605,7 @@ public class AppUsageAccessibilityService extends AccessibilityService {
             CharSequence cd = node.getContentDescription();
             if (cd != null) {
                 String s = cd.toString();
-                String host = AdultDomainListManager.extractHostFromUrlText(s.toLowerCase());
-                if (host != null && host.contains(".")) {
+                if (SiteMatcher.hostOf(s) != null) {
                     node.recycle();
                     return s;
                 }
@@ -2095,12 +1626,14 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     }
 
     private boolean isBrowserPackage(String packageName, Context context) {
+        if (Utils.BROWSERS_PACKAGES.containsKey(packageName)) return true;
         Boolean cached = browserCheckCache.get(packageName);
         if (cached != null)
             return cached;
-        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("http://www.example.com"));
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("http://www.example.com"))
+                .addCategory(Intent.CATEGORY_BROWSABLE);
         PackageManager pm = context.getPackageManager();
-        List<ResolveInfo> resolveInfos = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+        List<ResolveInfo> resolveInfos = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL);
         boolean isBrowser = false;
         for (ResolveInfo info : resolveInfos) {
             if (info.activityInfo.packageName.equals(packageName)) {
@@ -2165,200 +1698,12 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         return new Pair<>(null, false);
     }
 
-    private Pair<String, Boolean> tryGetUrlBarTextWithRetry(String packageName, AccessibilityNodeInfo rootNode) {
-        final int maxRetries = 3;
-        final int delayMs = 300;
-
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            return tryGetUrlBarText(packageName, rootNode);
-        }
-
-        // Only retry if we're on a background thread (shouldn't happen in normal flow)
-        for (int attempt = 0; attempt < maxRetries; attempt++) {
-            Pair<String, Boolean> result = tryGetUrlBarText(packageName, rootNode);
-            if (result.second) {
-                return result;
-            }
-            // Double-check we're not on main thread before sleeping
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                return result; // Exit immediately if somehow on main thread
-            }
-            try {
-                Thread.sleep(delayMs);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt(); // Restore interrupt status
-                Log.d("Sleep", "Interrupted during retry", e);
-                return result; // Return current result on interrupt
-            }
-        }
-
-        // No node found after all retries
-        return new Pair<>(null, false);
-    }
-
     private boolean isEdgeOrSamsung(String packageName) {
         if (packageName == null)
             return false;
         if (packageName.startsWith("com.microsoft.emmx"))
             return true;
         return "com.sec.android.app.sbrowser".equals(packageName);
-    }
-
-    private boolean isBlockedByUserListsEdgeSamsung(Set<String> candidateTextsLower, Set<String> candidateHosts) {
-        Set<String> domains = BlockedSitesManager.getBlockedDomains(this);
-        Set<String> exacts = BlockedSitesManager.getBlockedExactUrls(this);
-
-        for (String d : domains) {
-            if (d == null)
-                continue;
-            String dl = d.toLowerCase();
-            boolean domainLike = dl.contains(".");
-            if (domainLike) {
-                if (candidateHosts != null) {
-                    for (String host : candidateHosts) {
-                        if (host.equals(dl) || host.endsWith("." + dl)) {
-                            return true;
-                        }
-                    }
-                }
-            } else {
-                if (candidateTextsLower != null) {
-                    for (String ct : candidateTextsLower) {
-                        if (ct.contains(dl)) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-
-        for (String e : exacts) {
-            if (e == null)
-                continue;
-            HostPath exactHp = parseHostPath(e);
-            if (exactHp == null || exactHp.host == null)
-                continue;
-            if (candidateHosts != null) {
-                for (String host : candidateHosts) {
-                    if (host.equals(exactHp.host) || host.endsWith("." + exactHp.host)) {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private boolean isBlockedByUserLists(Set<String> candidateTextsLower, Set<String> candidateHosts) {
-        Set<String> domains = BlockedSitesManager.getBlockedDomains(this);
-        Set<String> exacts = BlockedSitesManager.getBlockedExactUrls(this);
-
-        // Domain entries
-        for (String d : domains) {
-            if (d == null)
-                continue;
-            String dl = d.toLowerCase();
-            boolean domainLike = dl.contains(".");
-            if (domainLike) {
-                // Require host and check suffix match
-                if (candidateHosts != null) {
-                    for (String host : candidateHosts) {
-                        if (host.equals(dl) || host.endsWith("." + dl)) {
-                            return true;
-                        }
-                    }
-                }
-            } else {
-                // Brand keyword match limited to URL bar/title strings only
-                if (candidateTextsLower != null) {
-                    for (String ct : candidateTextsLower) {
-                        if (ct.contains(dl)) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Exact URL entries (host + path prefix match)
-        for (String e : exacts) {
-            if (e == null)
-                continue;
-            HostPath exactHp = parseHostPath(e);
-            if (exactHp == null || exactHp.host == null)
-                continue;
-            if (candidateTextsLower != null) {
-                for (String ct : candidateTextsLower) {
-                    HostPath candHp = parseHostPath(ct);
-                    if (candHp == null || candHp.host == null)
-                        continue;
-                    if (candHp.host.equals(exactHp.host) || candHp.host.endsWith("." + exactHp.host)) {
-                        if (candHp.path.startsWith(exactHp.path)) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
-    private static class HostPath {
-        String host;
-        String path;
-    }
-
-    @Nullable
-    private HostPath parseHostPath(String text) {
-        if (text == null || text.isEmpty())
-            return null;
-        String host = AdultDomainListManager.extractHostFromUrlText(text);
-        if (host == null || !host.contains("."))
-            return null;
-        String s = text.trim();
-        if (!s.startsWith("http://") && !s.startsWith("https://")) {
-            s = "https://" + s;
-        }
-        try {
-            java.net.URL u = new java.net.URL(s);
-            String h = u.getHost().toLowerCase();
-            if (h.startsWith("www."))
-                h = h.substring(4);
-            String p = u.getPath();
-            if (p == null || p.isEmpty())
-                p = "/";
-            if (p.length() > 1 && p.endsWith("/"))
-                p = p.substring(0, p.length() - 1);
-            HostPath hp = new HostPath();
-            hp.host = h;
-            hp.path = p;
-            return hp;
-        } catch (Exception ignore) {
-            String p = "/";
-            int slash = s.indexOf('/');
-            if (slash >= 0)
-                p = s.substring(slash);
-            if (p.length() > 1 && p.endsWith("/"))
-                p = p.substring(0, p.length() - 1);
-            HostPath hp = new HostPath();
-            hp.host = host;
-            hp.path = p;
-            return hp;
-        }
-    }
-
-    private void logNodeTree(AccessibilityNodeInfo node, int depth) {
-        if (node == null)
-            return;
-        String indent = new String(new char[depth]).replace("\0", "-");
-        Log.d("NodeDump", indent + node.getViewIdResourceName() + " | " + node.getText());
-        for (int i = 0; i < node.getChildCount(); i++) {
-            AccessibilityNodeInfo child = node.getChild(i);
-            logNodeTree(child, depth + 1);
-            if (child != null)
-                child.recycle();
-        }
     }
 
     @Nullable
@@ -2412,14 +1757,9 @@ public class AppUsageAccessibilityService extends AccessibilityService {
             return;
 
         if (packageName.equals(this.currentPackage)) {
-            clearCurrentPackageTracking();
+            trackForeground(null);
         }
-        String appTag = getAppTagFromAllPackages(packageName);
-        if (appTag != null) {
-            resetTimerStateForApp(appTag);
-        }
-
-        processViewFocusEndIfActive(packageName); // Old view focus system
+        resetTimerStateForApp(reminderKey(packageName));
     }
 
     private void updateAppTimeSpent(String packageName, int timeSpentSeconds) {
@@ -2428,7 +1768,6 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         int currentTime = sharedPreferences.getInt(packageName + "_time", 0);
         int newTotalTime = currentTime + timeSpentSeconds;
         sharedPreferences.edit().putInt(packageName + "_time", newTotalTime).apply();
-        appTotalWastedTimeToday.put(packageName, (long) newTotalTime);
 
         Intent intent = new Intent(IntentActions.getActionTimeUpdated(this));
         intent.putExtra("packageName", packageName);
@@ -2437,78 +1776,7 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         sendBroadcast(intent);
     }
 
-    private void processViewFocusEndIfActive(String packageName) { // Part of the old view focus system
-        if (packageName != null && packageName.equals(currentViewIdPackage)) {
-            currentViewIdPackage = null;
-        }
-    }
-
-    public static void resetDailyViewTracking(Context context) {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        SharedPreferences.Editor editor = prefs.edit();
-        Set<String> keysToRemove = new HashSet<>();
-        SharedPreferences focusPref = context.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        SharedPreferences.Editor editor1 = focusPref.edit();
-        editor1.remove("TotalFocusedTime");
-        editor1.apply();
-
-        for (String pkgName : Utils.ALL_PACKAGES.keySet()) {
-            String timeKeyToClear = pkgName + "_time";
-            if (prefs.contains(timeKeyToClear)) {
-                keysToRemove.add(timeKeyToClear);
-            }
-            String scrollsKeyToClear = pkgName + "_scrolls";
-            if (prefs.contains(scrollsKeyToClear)) {
-                keysToRemove.add(scrollsKeyToClear);
-            }
-            // Also clear reminder ignored count for each appTag
-            String appTag = Utils.ALL_PACKAGES.get(pkgName);
-            if (appTag != null) {
-                String ignoreKey = PREF_REMINDER_IGNORED_COUNT_PREFIX + appTag;
-                if (prefs.contains(ignoreKey)) {
-                    keysToRemove.add(ignoreKey);
-                }
-            }
-        }
-
-        Map<String, ?> allEntries = prefs.getAll();
-        for (Map.Entry<String, ?> entry : allEntries.entrySet()) {
-            String key = entry.getKey();
-            if (key.startsWith(PREF_APP_VIEW_ACCUMULATED_TIME_MS_PREFIX) || // Old view focus
-                    key.startsWith(PREF_LAST_VIEW_REMINDER_TIMESTAMP_PREFIX) || // Old view focus
-                    key.startsWith(PREF_LAST_REMINDER_TIMESTAMP_APP_TAG_PREFIX) || // New reminder cooldowns
-                    key.startsWith(PREF_REMINDER_VIEW_ACCUMULATED_TIME_CYCLE_MS_APP_TAG_PREFIX)) { // Old reminder
-                // system
-                keysToRemove.add(key);
-            }
-        }
-
-        if (!keysToRemove.isEmpty()) {
-            for (String key : keysToRemove) {
-                editor.remove(key);
-            }
-            editor.apply();
-        }
-
-        Intent intent = new Intent(ACTION_REFRESH_DAILY_STATE_INTERNAL);
-        intent.setPackage(context.getPackageName());
-        context.sendBroadcast(intent);
-    }
-
-    private void loadTodaysWastedTime() {
-        if (sharedPreferences == null)
-            sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
-        appTotalWastedTimeToday.clear();
-        for (String pkgName : Utils.ALL_PACKAGES.keySet()) {
-            int time = sharedPreferences.getInt(pkgName + "_time", 0);
-            if (time > 0) {
-                appTotalWastedTimeToday.put(pkgName, (long) time);
-            }
-        }
-    }
-
     private void refreshDailyServiceState() {
-        loadTodaysWastedTime();
         loadLastReminderTimestampsForAppTags();
         resetAllReminderIgnoredCounts();
 
@@ -2549,53 +1817,8 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         return null;
     }
 
-    private String getPackageForAppTag(String appTag) { // Helper for reminders
-        if (appTag == null)
-            return null;
-        for (Map.Entry<String, String> entry : Utils.ALL_PACKAGES.entrySet()) {
-            if (appTag.equals(entry.getValue())) {
-                return entry.getKey();
-            }
-        }
-        return null;
-    }
-
-    private String getAppNameForTag(String tag) { // Helper for reminder/overlay UI
-        return switch (tag) {
-            case "yt" -> "YouTube";
-            case "insta" -> "Instagram";
-            case "snap" -> "Snapchat";
-            default -> "the app";
-        };
-    }
-
-    private void findAndBlockView(AccessibilityNodeInfo rootNode, String targetViewIdName, String packageName) {
-        if (rootNode == null || targetViewIdName == null || packageName == null) {
-            if (rootNode != null)
-                rootNode.recycle();
-            return;
-        }
-        if (isPackageBypassed(packageName)) {
-            rootNode.recycle();
-            return;
-        }
-        List<AccessibilityNodeInfo> nodes = rootNode
-                .findAccessibilityNodeInfosByViewId(packageName + ":id/" + targetViewIdName);
-        if (nodes != null && !nodes.isEmpty()) {
-            boolean actionPerformed = false;
-            for (AccessibilityNodeInfo node : nodes) {
-                if (node != null && node.isVisibleToUser() && !actionPerformed) {
-                    performThrottledGlobalAction(GLOBAL_ACTION_BACK);
-                    actionPerformed = true;
-                }
-                if (node != null)
-                    node.recycle();
-            }
-        }
-    }
-
     private void performThrottledGlobalAction(int action) {
-        long now = System.currentTimeMillis();
+        long now = elapsed();
         if (now - lastActionTime < 800)
             return;
         lastActionTime = now;
@@ -2628,6 +1851,11 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     @Override
     public boolean onUnbind(Intent intent) {
         serviceStatus = false;
+        // Turned off in the phone's settings: say so at once instead of at the next check
+        if (sharedPreferences.getInt(com.gxdevs.mindmint.Utils.ChallengeLockManager.PREF_BLOCKER_INTENSITY, 0) > 0
+                && !Utils.isAccessibilityPermissionGranted(this)) {
+            WarningUtils.showProtectionOff(this);
+        }
         return super.onUnbind(intent);
     }
 
@@ -2738,13 +1966,8 @@ public class AppUsageAccessibilityService extends AccessibilityService {
     private BlockedAppEntity getBlockedAppConfig(String packageName) {
         if (packageName == null) return null;
         synchronized (cachedBlockedApps) {
-            for (BlockedAppEntity app : cachedBlockedApps) {
-                if (app.packageName.equals(packageName)) {
-                    return app;
-                }
-            }
+            return cachedBlockedApps.get(packageName);
         }
-        return null;
     }
 
     private boolean isDailyLimitExceeded(String packageName) {
@@ -2753,16 +1976,16 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         if ("time".equals(limitType) || "both".equals(limitType)) {
             if (blockAfterWastedTimeEnabled) {
                 long currentGlobalDailyWastedTimeMs = 0;
-                for (String pkg : Utils.ALL_PACKAGES.keySet()) {
-                    long timeInSeconds = sharedPreferences.getInt(pkg + "_time", 0);
-                    if (pkg.equals(currentPackage) && startTimeMillis != 0L) {
-                        long activeSessionSec = (System.currentTimeMillis() - startTimeMillis) / 1000L;
-                        if (activeSessionSec > 0) {
-                            timeInSeconds += activeSessionSec;
-                        }
+                Set<String> counted = new HashSet<>(Utils.ALL_PACKAGES.keySet());
+                synchronized (cachedBlockedApps) {
+                    for (BlockedAppEntity app : cachedBlockedApps.values()) {
+                        if (app.isRestricted) counted.add(app.packageName);
                     }
-                    currentGlobalDailyWastedTimeMs += (timeInSeconds * 1000L);
                 }
+                for (String pkg : counted) {
+                    currentGlobalDailyWastedTimeMs += sharedPreferences.getInt(pkg + "_time", 0) * 1000L;
+                }
+                if (currentPackage != null) currentGlobalDailyWastedTimeMs += elapsed() - startTimeMillis;
                 long globalBlockThresholdMs = (long) (blockAfterWastedTimeHours * 3600 * 1000);
                 if (currentGlobalDailyWastedTimeMs >= globalBlockThresholdMs) {
                     return true;
@@ -2781,54 +2004,21 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         return false;
     }
 
-    /**
-     * Intensity 4 — PERMANENT block. Fires the overlay every time the app is opened.
-     * No lock timer is started; blocking persists as long as intensity == 4 in settings.
-     */
+    /** Intensity 4: shown every time the app is opened, for as long as Permanent mode is on. */
     private void triggerPermanentBlock(String packageName) {
-        long now = System.currentTimeMillis();
-        Long lastTime = lastLockInOverlayTimeMs.get(packageName);
-        if (lastTime == null || (now - lastTime) > LOCK_IN_OVERLAY_DEBOUNCE_MS) {
-            lastLockInOverlayTimeMs.put(packageName, now);
-            Intent intent = buildBlockingIntent(packageName, "permanent", false);
-            startActivity(intent);
-        }
+        if (canShowOverlay(packageName)) startActivity(buildBlockingIntent(packageName, "permanent", false));
     }
 
-    /**
-     * Intensity 3 — TEMP LOCK strict lockout. Fires when daily limit is exceeded.
-     * Flushes the active session before reset so isDailyLimitExceeded remains true
-     * on the next reopen (preventing bypass via in-memory-only session time).
-     */
+    /** Intensity 3: the daily limit is used up. */
     private void triggerStrictLockout(String packageName) {
-        long now = System.currentTimeMillis();
-        Long lastTime = lastLockInOverlayTimeMs.get(packageName);
-        if (lastTime == null || (now - lastTime) > LOCK_IN_OVERLAY_DEBOUNCE_MS) {
-            lastLockInOverlayTimeMs.put(packageName, now);
-
-            // Flush the active in-progress session to SharedPreferences NOW.
-            // The timer fires without a window-switch event, so updateAppTimeSpent
-            // would never be called — leaving the final session unsaved. Without this,
-            // isDailyLimitExceeded returns false on the next reopen, breaking lockout.
-            if (packageName.equals(currentPackage) && startTimeMillis != 0L) {
-                int timeSpent = (int) Math.max(0L, (now - startTimeMillis) / 1000L);
-                if (timeSpent > 0) {
-                    updateAppTimeSpent(packageName, timeSpent);
-                    startTimeMillis = now; // Advance so double-flush doesn't happen
-                }
-            }
-
-            Intent intent = buildBlockingIntent(packageName, "oneday", false);
-            startActivity(intent);
-            resetUsageAndTimersForPackage(packageName);
-        }
+        if (!canShowOverlay(packageName)) return;
+        saveUsage(); // Otherwise the last minutes are missing and the limit isn't exceeded on the next open
+        startActivity(buildBlockingIntent(packageName, "oneday", false));
+        resetUsageAndTimersForPackage(packageName);
     }
 
     private void triggerFrictionChallenge(String packageName) {
-        long now = System.currentTimeMillis();
-        Long lastTime = lastLockInOverlayTimeMs.get(packageName);
-        if (lastTime == null || (now - lastTime) > LOCK_IN_OVERLAY_DEBOUNCE_MS) {
-            lastLockInOverlayTimeMs.put(packageName, now);
+        if (canShowOverlay(packageName)) {
             String challengeType = sharedPreferences.getString(com.gxdevs.mindmint.Utils.ChallengeLockManager.PREF_BLOCKER_CHALLENGE_TYPE, "math");
             if ("none".equals(challengeType) || "oneday".equals(challengeType)) {
                 challengeType = "math";
@@ -2839,49 +2029,19 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         }
     }
 
+    /** Leaving an app ends the time that a solved challenge bought for it. */
     private void manageFrictionSessions(String activePackageName) {
-        if (activePackageName == null) return;
-        
-        boolean isLauncher = dynamicLauncherPackages.contains(activePackageName) || activePackageName.toLowerCase().contains("launcher");
-        boolean isEssential = isEssentialPackage(activePackageName) || LOCKED_IN_ESSENTIAL_WHITELIST.contains(activePackageName);
-        boolean isOurApp = activePackageName.equals("com.gxdevs.mindmint") || activePackageName.equals(getPackageName());
-        
-        if (isLauncher || (!isEssential && !isOurApp)) {
-            synchronized (cachedBlockedApps) {
-                for (BlockedAppEntity app : cachedBlockedApps) {
-                    if (!app.packageName.equals(activePackageName)) {
-                        packageBypassExpiryTimeMap.remove(app.packageName);
-                    }
-                }
-            }
-        }
+        if (activePackageName.equals(getPackageName())) return;
+        // A keyboard or a phone call on top isn't leaving. Going to the launcher is.
+        if (isEssentialPackage(activePackageName) && !dynamicLauncherPackages.contains(activePackageName)) return;
+        packageBypassExpiryTimeMap.keySet().removeIf(p -> !p.equals(activePackageName));
     }
 
-    private boolean isEssentialPackageOrLauncher(String packageName) {
-        if (packageName == null) return false;
-        if (dynamicLauncherPackages.contains(packageName)) return true;
-        if (LOCKED_IN_ESSENTIAL_WHITELIST.contains(packageName)) return true;
-        return isEssentialPackage(packageName);
-    }
-
-    private void checkBlockerPipeline(String eventPackageName, AccessibilityNodeInfo rootNode) {
-        if (eventPackageName == null) return;
-
-        if (System.currentTimeMillis() - lastGoHomeTimeMs < 1500) {
-            Log.d(TAG, "checkBlockerPipeline suppressed for package '" + eventPackageName + "' due to recent cancel/go home transition.");
-            return;
-        }
-
-        boolean isLockedInPref = sharedPreferences.getBoolean(FocusService.PREF_IS_LOCKED_IN, false);
-        boolean isFocusRunning = FocusService.isPublicFocusRun || isLockedInPref;
-        boolean isLockedInActive = isFocusRunning && isLockedInPref;
-        if (isLockedInActive) {
-            return;
-        }
-
+    /** @return true when the app or the section of it on the screen is blocked right now */
+    private boolean checkBlockerPipeline(String eventPackageName, @Nullable AccessibilityNodeInfo rootNode) {
         BlockedAppEntity config = getBlockedAppConfig(eventPackageName);
         if (config == null || !config.isRestricted) {
-            return;
+            return false;
         }
 
         boolean isTriggered = false;
@@ -2895,10 +2055,10 @@ public class AppUsageAccessibilityService extends AccessibilityService {
 
         if ("section".equals(config.scope)) {
             if (isTriggered) {
-                lastTimeSectionVisibleMap.put(eventPackageName, System.currentTimeMillis());
+                lastTimeSectionVisibleMap.put(eventPackageName, elapsed());
             } else {
                 Long lastTimeVisible = lastTimeSectionVisibleMap.get(eventPackageName);
-                if (lastTimeVisible != null && (System.currentTimeMillis() - lastTimeVisible > 3000)) {
+                if (lastTimeVisible != null && (elapsed() - lastTimeVisible > 3000)) {
                     if (isPackageBypassed(eventPackageName)) {
                         packageBypassExpiryTimeMap.remove(eventPackageName);
                         Log.d(TAG, "Section invisible for > 3s. Cleared bypass for: " + eventPackageName);
@@ -2909,12 +2069,12 @@ public class AppUsageAccessibilityService extends AccessibilityService {
         }
 
         if (!isTriggered) {
-            return;
+            return false;
         }
 
         int intensity = sharedPreferences.getInt(com.gxdevs.mindmint.Utils.ChallengeLockManager.PREF_BLOCKER_INTENSITY, 0);
         if (intensity == 0) {
-            return;
+            return false;
         }
 
         if (intensity == 4) {
@@ -2923,42 +2083,48 @@ public class AppUsageAccessibilityService extends AccessibilityService {
             } else {
                 triggerPermanentBlock(eventPackageName);
             }
-            return;
+            return true;
         }
 
         if (intensity == 3) {
-            boolean limitExceeded = isDailyLimitExceeded(eventPackageName);
-            if (limitExceeded) {
+            // The lockout lasts 24 hours, so a new day alone doesn't end it.
+            boolean lockedOut = isDailyLimitExceeded(eventPackageName)
+                    || new com.gxdevs.mindmint.Utils.ChallengeLockManager(this).isBlockerOneDayLockActive(eventPackageName);
+            if (lockedOut) {
                 triggerStrictLockout(eventPackageName);
+                return true;
             } else {
                 boolean hybridEnabled = sharedPreferences.getBoolean("pref_temp_lock_friction_enabled", false);
                 if (hybridEnabled) {
                     if (isPackageBypassed(eventPackageName)) {
-                        return;
+                        return false;
                     }
                     triggerFrictionChallenge(eventPackageName);
+                    return true;
                 }
             }
-            return;
+            return false;
         }
 
         if (intensity == 2) {
             boolean frictionEnabled = sharedPreferences.getBoolean("pref_reminder_friction_enabled", false);
             if (frictionEnabled) {
                 if (isPackageBypassed(eventPackageName)) {
-                    return;
+                    return false;
                 }
                 triggerFrictionChallenge(eventPackageName);
+                return true;
             }
-            return;
+            return false;
         }
 
         if (intensity == 1) {
             if (isPackageBypassed(eventPackageName)) {
-                return;
+                return false;
             }
             triggerFrictionChallenge(eventPackageName);
-            return;
+            return true;
         }
+        return false;
     }
 }

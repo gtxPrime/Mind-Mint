@@ -43,7 +43,8 @@ public class FocusScheduleManager {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
             Log.d(TAG, "Scheduled focus alarm for schedule " + schedule.id + " at " + triggerAtMs);
         } catch (SecurityException e) {
-            Log.e(TAG, "Cannot schedule exact alarm", e);
+            Log.w(TAG, "No exact alarm permission, the session may start a little late", e);
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi);
         }
     }
 

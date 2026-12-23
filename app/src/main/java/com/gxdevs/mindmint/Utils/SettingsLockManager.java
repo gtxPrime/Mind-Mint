@@ -11,9 +11,12 @@ import androidx.core.content.ContextCompat;
 import androidx.fragment.app.FragmentActivity;
 import androidx.preference.PreferenceManager;
 
-import android.app.AlertDialog;
-import android.content.Context;
-import android.content.SharedPreferences;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
@@ -25,12 +28,20 @@ import android.widget.EditText;
 import android.widget.Toast;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.gxdevs.mindmint.Activities.LockChallengeActivity;
 import com.gxdevs.mindmint.R;
-import com.gxdevs.mindmint.Utils.ChallengeLockManager;
 
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 
 /**
  * SettingsLockManager
@@ -65,11 +76,19 @@ public class SettingsLockManager {
 
     // Brute-force protection
     private static final String PREF_FAILED_ATTEMPTS  = "pref_pin_failed_attempts";
-    private static final String PREF_LOCKOUT_UNTIL_MS = "pref_pin_lockout_until_ms";
+    private static final String PREF_LOCKOUT_UNTIL    = "pref_pin_lockout_until_trusted";
     private static final int    MAX_PIN_ATTEMPTS       = 5;
+    private static final long   MAX_LOCKOUT_MS         = 3_600_000L;
 
     // PIN hashing
     private static final String PIN_HASH_SALT = "mindmint_v2_";
+    private static final String PIN_V3 = "v3:";
+    private static final int PIN_ITERATIONS = 20_000;
+
+    /** How long one passed challenge keeps counting, so several changes don't need several challenges. */
+    private static final long CHALLENGE_GRACE_MS = 2 * 60 * 1000L;
+    private static final AtomicInteger REQUEST_IDS = new AtomicInteger();
+    private static long challengePassedAt = -CHALLENGE_GRACE_MS;
 
     private final SharedPreferences prefs;
     private final Context context;
@@ -116,7 +135,7 @@ public class SettingsLockManager {
             needsCommit = true;
         }
 
-        // 4. Migrate plaintext PIN (length == 6) → SHA-256 hash (length == 64)
+        // 4. Migrate plaintext PIN (length == 6) → salted hash
         String storedPin = prefs.getString(PREF_CUSTOM_PIN, null);
         if (storedPin != null && storedPin.length() == 6) {
             editor.putString(PREF_CUSTOM_PIN, hashPin(storedPin));
@@ -128,26 +147,61 @@ public class SettingsLockManager {
 
     // ─── PIN Hashing ──────────────────────────────────────────────────────────
 
-    private static String hashPin(@NonNull String rawPin) {
+    /** Format used up to version code 20: one salt for everybody. */
+    private static String legacyHash(@NonNull String rawPin) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest((PIN_HASH_SALT + rawPin).getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder(64);
-            for (byte b : hash) sb.append(String.format("%02x", b));
-            return sb.toString();
+            return toHex(md.digest((PIN_HASH_SALT + rawPin).getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException e) {
-            return rawPin; // Should never happen on Android
+            throw new IllegalStateException(e); // Every Android version has SHA-256
         }
+    }
+
+    private static String hashPin(@NonNull String rawPin) {
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        return PIN_V3 + toHex(salt) + ":" + toHex(pbkdf2(rawPin, salt));
+    }
+
+    private static byte[] pbkdf2(String rawPin, byte[] salt) {
+        try {
+            PBEKeySpec spec = new PBEKeySpec(rawPin.toCharArray(), salt, PIN_ITERATIONS, 256);
+            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) sb.append(String.format(Locale.ROOT, "%02x", b));
+        return sb.toString();
+    }
+
+    private static byte[] fromHex(String hex) {
+        byte[] out = new byte[hex.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        }
+        return out;
     }
 
     // ─── Brute-Force Protection ───────────────────────────────────────────────
 
     private boolean isPinLockedOut() {
-        return System.currentTimeMillis() < prefs.getLong(PREF_LOCKOUT_UNTIL_MS, 0L);
+        return getLockoutRemainingMs() > 0;
     }
 
     private long getLockoutRemainingMs() {
-        return Math.max(0L, prefs.getLong(PREF_LOCKOUT_UNTIL_MS, 0L) - System.currentTimeMillis());
+        long until = prefs.getLong(PREF_LOCKOUT_UNTIL, 0L);
+        if (until == 0) return 0;
+        long now = TrustedClock.now(context);
+        if (until - now > MAX_LOCKOUT_MS) {
+            // The clock's history was lost, for example when moving to a new phone.
+            until = now + MAX_LOCKOUT_MS;
+            prefs.edit().putLong(PREF_LOCKOUT_UNTIL, until).apply();
+        }
+        return Math.max(0L, until - now);
     }
 
     private void recordFailedPinAttempt() {
@@ -155,20 +209,21 @@ public class SettingsLockManager {
         SharedPreferences.Editor ed = prefs.edit().putInt(PREF_FAILED_ATTEMPTS, attempts);
         if (attempts >= MAX_PIN_ATTEMPTS) {
             long extraBeyondMax = attempts - MAX_PIN_ATTEMPTS;
-            long lockMs = Math.min((long) (30_000L * Math.pow(2, extraBeyondMax)), 3_600_000L);
-            ed.putLong(PREF_LOCKOUT_UNTIL_MS, System.currentTimeMillis() + lockMs);
+            long lockMs = Math.min((long) (30_000L * Math.pow(2, extraBeyondMax)), MAX_LOCKOUT_MS);
+            ed.putLong(PREF_LOCKOUT_UNTIL, TrustedClock.now(context) + lockMs);
         }
-        ed.apply();
+        ed.commit(); // Written at once, so killing the app can't undo a failed attempt
     }
 
     private void clearFailedPinAttempts() {
-        prefs.edit().remove(PREF_FAILED_ATTEMPTS).remove(PREF_LOCKOUT_UNTIL_MS).apply();
+        prefs.edit().remove(PREF_FAILED_ATTEMPTS).remove(PREF_LOCKOUT_UNTIL).apply();
     }
 
     public int getRemainingPinAttempts() {
         if (isPinLockedOut()) return 0;
         int used = prefs.getInt(PREF_FAILED_ATTEMPTS, 0);
-        return Math.max(0, MAX_PIN_ATTEMPTS - used);
+        // After a lockout ends there is one try before the next, longer one.
+        return used >= MAX_PIN_ATTEMPTS ? 1 : MAX_PIN_ATTEMPTS - used;
     }
 
     // ─── Feature Toggle ──────────────────────────────────────────────────────
@@ -179,6 +234,7 @@ public class SettingsLockManager {
 
     public void setLockEnabled(boolean enabled) {
         prefs.edit().putBoolean(PREF_LOCK_ENABLED, enabled).apply();
+        startOneDayLockIfChosen();
     }
 
     // ─── Lock Type ───────────────────────────────────────────────────────────
@@ -190,6 +246,35 @@ public class SettingsLockManager {
 
     public void setLockType(String type) {
         prefs.edit().putString(PREF_LOCK_TYPE, type).apply();
+        startOneDayLockIfChosen();
+    }
+
+    private void startOneDayLockIfChosen() {
+        if (isLockEnabled() && "oneday".equals(getLockType())) {
+            new ChallengeLockManager(context).startSettingsOneDayLock();
+        }
+    }
+
+    /**
+     * Makes sure the user can get back in with this lock type, then runs onReady.
+     * Does nothing more when the user cancels or the type can't be used on this phone.
+     */
+    public void prepareLockType(@NonNull FragmentActivity activity, @NonNull String type, @NonNull Runnable onReady) {
+        if (LOCK_TYPE_CUSTOM.equals(type) && !hasCustomPin()) {
+            showSetCustomPinDialog(activity, false, onReady);
+        } else if (LOCK_TYPE_DEVICE.equals(type) && !isDeviceLockAvailable()) {
+            Toast.makeText(activity, "This phone has no screen lock. Set one up first or use a PIN.",
+                    Toast.LENGTH_LONG).show();
+        } else if ("oneday".equals(type)) {
+            new MaterialAlertDialogBuilder(activity)
+                    .setTitle("Lock settings for 24 hours?")
+                    .setMessage("The lock starts now. You won't be able to open the blocker settings or undo this until it ends.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Lock", (d, w) -> onReady.run())
+                    .show();
+        } else {
+            onReady.run();
+        }
     }
 
     public boolean isDeviceLock() {
@@ -208,18 +293,24 @@ public class SettingsLockManager {
         return pin != null && !pin.isEmpty();
     }
 
-    /** Save a new custom PIN (must be exactly 6 characters). Stored as SHA-256 hash. */
+    /** Save a new custom PIN (must be exactly 6 characters). Stored as a salted hash. */
     public void saveCustomPin(@NonNull String pin) {
         if (pin.length() != 6) throw new IllegalArgumentException("PIN must be 6 characters");
         prefs.edit().putString(PREF_CUSTOM_PIN, hashPin(pin)).apply();
     }
 
-    /** Verify a candidate PIN. Handles both legacy plaintext and hashed PINs. */
+    /** Verify a candidate PIN. Handles the older hash format too. */
     public boolean verifyCustomPin(@NonNull String candidate) {
         String saved = prefs.getString(PREF_CUSTOM_PIN, null);
         if (saved == null) return false;
-        if (saved.length() == 6) return saved.equals(candidate); // Legacy plaintext (pre-migration)
-        return saved.equals(hashPin(candidate)); // Normal hashed comparison
+        if (saved.startsWith(PIN_V3)) {
+            String[] parts = saved.split(":");
+            return parts.length == 3
+                    && MessageDigest.isEqual(fromHex(parts[2]), pbkdf2(candidate, fromHex(parts[1])));
+        }
+        boolean matches = saved.equals(legacyHash(candidate));
+        if (matches && candidate.length() == 6) saveCustomPin(candidate); // Upgrade the stored format
+        return matches;
     }
 
     /** Clear the stored custom PIN. */
@@ -234,44 +325,126 @@ public class SettingsLockManager {
         void onFailure(@Nullable String reason);
     }
 
+    /** Ask before any change that weakens blocking when this returns true. */
+    public boolean needsWeakeningCheck() {
+        return isLockEnabled() || ProtectionRules.isWeakeningForbidden(context);
+    }
+
     /**
-     * Authenticate the user based on the current lock type.
-     * For DEVICE: shows biometric / device-credential prompt.
-     * For CUSTOM: caller must show the PIN dialog and call verifyCustomPin() itself,
-     *             then call onSuccess()/onFailure() accordingly.
+     * Gate for every change that makes blocking weaker. Refuses during Lock-In and in Permanent mode,
+     * then asks for the settings lock if one is on.
+     */
+    public void authorizeWeakening(@NonNull FragmentActivity activity,
+                                   @NonNull String subtitle,
+                                   @NonNull AuthCallback callback) {
+        if (ProtectionRules.isLockInRunning(context)) {
+            Toast.makeText(activity, "You can't change this during a Lock-In session.", Toast.LENGTH_SHORT).show();
+            callback.onFailure("Cancelled");
+        } else if (ProtectionRules.isPermanentlyLocked(context)) {
+            showPermanentDialog(activity);
+            callback.onFailure("Cancelled");
+        } else {
+            authenticate(activity, subtitle, callback);
+        }
+    }
+
+    private void showPermanentDialog(FragmentActivity activity) {
+        ChallengeLockManager locks = new ChallengeLockManager(activity);
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(activity).setTitle("Permanent mode is on");
+        if (locks.isPermanentReleasePending()) {
+            builder.setMessage("You can make changes in " + formatDuration(locks.getPermanentReleaseRemainingMs())
+                            + ". Blocking stays on until then.")
+                    .setNegativeButton("Keep Permanent", (d, w) -> {
+                        locks.clearPermanentRelease();
+                        Toast.makeText(activity, "Permanent mode stays on", Toast.LENGTH_SHORT).show();
+                    })
+                    .setPositiveButton("OK", null);
+        } else {
+            builder.setMessage("Changes that weaken blocking need a 24-hour wait. After that you have a day to make them.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Start 24-hour wait", (d, w) -> authenticate(activity,
+                            "Start leaving Permanent mode", new AuthCallback() {
+                                @Override
+                                public void onSuccess() {
+                                    locks.startPermanentRelease();
+                                    Toast.makeText(activity, "Come back in 24 hours", Toast.LENGTH_LONG).show();
+                                }
+
+                                @Override
+                                public void onFailure(@Nullable String reason) {
+                                }
+                            }));
+        }
+        builder.show();
+    }
+
+    private static String formatDuration(long ms) {
+        long minutes = (ms + 59_999) / 60_000;
+        return (minutes / 60) + "h " + (minutes % 60) + "m";
+    }
+
+    /**
+     * Asks for whatever the settings lock is set to: device lock, PIN, a challenge or the 1-day lock.
+     * Succeeds at once when the lock is off.
      *
      * @param activity  FragmentActivity host (needed for BiometricPrompt)
-     * @param subtitle  Short description shown in the biometric prompt
+     * @param subtitle  Short description of what is being changed
      * @param callback  Result callback
      */
     public void authenticate(@NonNull FragmentActivity activity,
                              @NonNull String subtitle,
                              @NonNull AuthCallback callback) {
         if (!isLockEnabled()) {
-             callback.onSuccess();
-             return;
-        }
-        if (isDeviceLock()) {
+            callback.onSuccess();
+        } else if (isDeviceLock()) {
             authenticateWithDevice(activity, subtitle, callback);
         } else if (isCustomPin()) {
-            // Only show PIN dialog if a PIN has actually been set
             if (!hasCustomPin()) {
-                // No PIN set yet — treat as unlocked to avoid a deadlock
+                // No PIN was ever set. Asking for one would lock the user out for good.
                 callback.onSuccess();
                 return;
             }
             showVerifyPinDialog(activity, subtitle, verified -> {
                 if (verified) callback.onSuccess();
-                else {
-                    callback.onFailure("Cancelled");
-                }
+                else callback.onFailure("Cancelled");
             });
+        } else if ("oneday".equals(getLockType())) {
+            long remaining = new ChallengeLockManager(context).getSettingsOneDayLockRemainingMs();
+            if (remaining > 0) {
+                Toast.makeText(activity, "Settings are locked for another " + formatDuration(remaining) + ".",
+                        Toast.LENGTH_LONG).show();
+                callback.onFailure("Cancelled");
+            } else {
+                callback.onSuccess();
+            }
         } else {
-            // Lock type is a challenge type (text, math, etc.) that must be handled
-            // by the calling screen. Fall through as success so we don't block the user
-            // with an unexpected PIN dialog for a challenge-based lock.
-            callback.onSuccess();
+            authenticateWithChallenge(activity, callback);
         }
+    }
+
+    /** Called by the challenge screen when a settings challenge is solved. */
+    public static void noteChallengePassed() {
+        challengePassedAt = SystemClock.elapsedRealtime();
+    }
+
+    private void authenticateWithChallenge(FragmentActivity activity, AuthCallback callback) {
+        if (SystemClock.elapsedRealtime() - challengePassedAt < CHALLENGE_GRACE_MS) {
+            callback.onSuccess();
+            return;
+        }
+        Intent intent = new Intent(activity, LockChallengeActivity.class)
+                .putExtra(LockChallengeActivity.EXTRA_LOCK_TYPE, getLockType())
+                .putExtra(LockChallengeActivity.EXTRA_IS_SETTINGS_LOCK, true);
+        AtomicReference<ActivityResultLauncher<Intent>> launcher = new AtomicReference<>();
+        launcher.set(activity.getActivityResultRegistry().register(
+                "settings_lock_challenge_" + REQUEST_IDS.incrementAndGet(),
+                new ActivityResultContracts.StartActivityForResult(),
+                result -> {
+                    launcher.get().unregister();
+                    if (result.getResultCode() == Activity.RESULT_OK) callback.onSuccess();
+                    else callback.onFailure("Cancelled");
+                }));
+        launcher.get().launch(intent);
     }
 
     // ─── Custom PIN UI Helpers ────────────────────────────────────────────────

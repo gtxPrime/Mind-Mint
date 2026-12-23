@@ -4,15 +4,26 @@ import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.Locale;
+import java.util.TimeZone;
 
 public class DateUtils {
-    private static final SimpleDateFormat DATE_FORMAT = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
+    // A new one every time: SimpleDateFormat isn't thread-safe. Locale.US keeps the digits 0-9 in
+    // every language, because these strings are stored and compared.
+    private static SimpleDateFormat dateFormat() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+    }
+
+    public static String format(long timeMs, TimeZone zone) {
+        SimpleDateFormat format = dateFormat();
+        format.setTimeZone(zone);
+        return format.format(new Date(timeMs));
+    }
 
     /**
      * Get today's date string in yyyy-MM-dd format
      */
     public static String getTodayDateString() {
-        return DATE_FORMAT.format(new Date());
+        return dateFormat().format(new Date());
     }
 
     /**
@@ -21,7 +32,7 @@ public class DateUtils {
     public static String getYesterdayDateString() {
         Calendar cal = Calendar.getInstance();
         cal.add(Calendar.DAY_OF_YEAR, -1);
-        return DATE_FORMAT.format(cal.getTime());
+        return dateFormat().format(cal.getTime());
     }
 
     /**
@@ -69,7 +80,7 @@ public class DateUtils {
      */
     public static long getStartOfDayMs(String dateString) {
         try {
-            Date date = DATE_FORMAT.parse(dateString);
+            Date date = dateFormat().parse(dateString);
             return getStartOfDayMs(date);
         } catch (Exception e) {
             return 0;
@@ -81,11 +92,16 @@ public class DateUtils {
      */
     public static long getEndOfDayMs(String dateString) {
         try {
-            Date date = DATE_FORMAT.parse(dateString);
+            Date date = dateFormat().parse(dateString);
             return getEndOfDayMs(date);
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    /** Whole days between two starts of day. Rounds, because a day with a clock change has 23 or 25 hours. */
+    public static long daysBetween(long earlierStartOfDay, long laterStartOfDay) {
+        return Math.round((laterStartOfDay - earlierStartOfDay) / (24.0 * 60 * 60 * 1000));
     }
 
     /**
@@ -117,7 +133,7 @@ public class DateUtils {
     public static String getDateStringDaysAgo(int daysAgo) {
         Calendar cal = Calendar.getInstance();
         cal.add(Calendar.DAY_OF_YEAR, -daysAgo);
-        return DATE_FORMAT.format(cal.getTime());
+        return dateFormat().format(cal.getTime());
     }
 
     /**

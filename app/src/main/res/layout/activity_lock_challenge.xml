@@ -20,26 +20,18 @@
         android:orientation="vertical">
 
         <TextView
+            style="@style/Text.MindMint.Overline"
             android:id="@+id/tv_challenge_top_sub"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="@font/poppins_semibold"
-            android:letterSpacing="0.1"
-            android:text="VERIFICATION REQUIRED"
-            android:textAllCaps="true"
-            android:textColor="?attr/text_tertiary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:text="VERIFICATION REQUIRED" />
 
         <TextView
+            style="@style/Text.MindMint.ScreenTitle"
             android:id="@+id/tv_challenge_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-light"
-            android:lineSpacingMultiplier="0.8"
             android:text="Lock Challenge"
-            android:textColor="?attr/text_primary"
-            android:textSize="30sp"
             android:layout_marginTop="4dp" />
     </LinearLayout>
 

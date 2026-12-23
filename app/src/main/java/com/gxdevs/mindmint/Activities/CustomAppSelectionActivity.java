@@ -14,6 +14,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.preference.PreferenceManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -24,6 +25,7 @@ import com.gxdevs.mindmint.Adapters.AppSelectionAdapter;
 import com.gxdevs.mindmint.Models.AppInfo;
 import com.gxdevs.mindmint.R;
 import com.gxdevs.mindmint.Services.AppUsageAccessibilityService;
+import com.gxdevs.mindmint.Utils.SettingsLockManager;
 import com.gxdevs.mindmint.Utils.Utils;
 
 import java.util.ArrayList;
@@ -160,24 +162,47 @@ public class CustomAppSelectionActivity extends AppCompatActivity implements App
 
     @Override
     public void onAppBlockStateChanged(String packageName, boolean isBlocked) {
-        if (isBlocked) {
+        // Turning a block off, or allowing an app through Lock-In, both make blocking weaker.
+        boolean weaker = MODE_WHITELIST.equals(mode) == isBlocked;
+        SettingsLockManager lock = new SettingsLockManager(this);
+        if (!weaker || !lock.needsWeakeningCheck()) {
+            saveSelection(packageName, isBlocked);
+            return;
+        }
+        String reason = MODE_WHITELIST.equals(mode) ? "Allow an app during Lock-In" : "Stop blocking an app";
+        lock.authorizeWeakening(this, reason, new SettingsLockManager.AuthCallback() {
+            @Override
+            public void onSuccess() {
+                saveSelection(packageName, isBlocked);
+            }
+
+            @Override
+            public void onFailure(@Nullable String error) {
+                for (int i = 0; i < appList.size(); i++) {
+                    if (appList.get(i).packageName.equals(packageName)) {
+                        appList.get(i).isBlocked = !isBlocked;
+                        int position = i;
+                        recyclerViewApps.post(() -> adapter.notifyItemChanged(position));
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    private void saveSelection(String packageName, boolean selected) {
+        if (selected) {
             selectedPackages.add(packageName);
         } else {
             selectedPackages.remove(packageName);
         }
-
-        SharedPreferences.Editor editor = sharedPreferences.edit();
-        editor.putStringSet(prefKey, selectedPackages);
-
-        boolean success = editor.commit();
-        if (!success) {
-            Toast.makeText(this, "Error saving app list!", Toast.LENGTH_SHORT).show();
-        }
+        // SharedPreferences ignores changes made to a set it already holds, so hand it a copy.
+        sharedPreferences.edit().putStringSet(prefKey, new HashSet<>(selectedPackages)).apply();
     }
 
     @Override
     public boolean onSupportNavigateUp() {
-        getOnBackPressedDispatcher();
+        getOnBackPressedDispatcher().onBackPressed();
         return true;
     }
 

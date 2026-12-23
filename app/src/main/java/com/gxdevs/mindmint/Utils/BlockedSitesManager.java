@@ -17,16 +17,6 @@ public class BlockedSitesManager {
     public static final String PREF_BLOCKED_EXACT_URLS_SET = "pref_blocked_exact_urls_set"; // e.g. https://m.youtube.com/shorts
     public static final String PREF_DEFAULT_SITES_SEEDED = "pref_default_sites_seeded"; // one-time seeding flag
 
-    public static void ensureSetsExist(@NonNull Context context) {
-        SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(context);
-        Set<String> domains = new LinkedHashSet<>(sp.getStringSet(PREF_BLOCKED_DOMAINS_SET, new HashSet<>()));
-        Set<String> exacts = new LinkedHashSet<>(sp.getStringSet(PREF_BLOCKED_EXACT_URLS_SET, new HashSet<>()));
-        SharedPreferences.Editor editor = sp.edit();
-        editor.putStringSet(PREF_BLOCKED_DOMAINS_SET, domains);
-        editor.putStringSet(PREF_BLOCKED_EXACT_URLS_SET, exacts);
-        editor.apply();
-    }
-
     public static boolean hasSeededDefaults(@NonNull Context context) {
         SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(context);
         return sp.getBoolean(PREF_DEFAULT_SITES_SEEDED, false);
@@ -53,14 +43,12 @@ public class BlockedSitesManager {
 
     @NonNull
     public static Set<String> getBlockedDomains(@NonNull Context context) {
-        ensureSetsExist(context);
         SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(context);
         return new LinkedHashSet<>(sp.getStringSet(PREF_BLOCKED_DOMAINS_SET, new HashSet<>()));
     }
 
     @NonNull
     public static Set<String> getBlockedExactUrls(@NonNull Context context) {
-        ensureSetsExist(context);
         SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(context);
         return new LinkedHashSet<>(sp.getStringSet(PREF_BLOCKED_EXACT_URLS_SET, new HashSet<>()));
     }

@@ -137,28 +137,22 @@
         app:layout_constraintTop_toBottomOf="@+id/analogClockContainer">
 
         <androidx.appcompat.widget.AppCompatButton
+            style="@style/Button.MindMint.Secondary"
             android:id="@+id/cancelButton"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="52dp"
             android:layout_marginEnd="8dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_brand_gradient"
-            android:fontFamily="@font/inter18regular"
-            android:text="@string/cancel"
-            android:textColor="@color/white"
-            android:textSize="16sp" />
+            android:text="@string/cancel" />
 
         <androidx.appcompat.widget.AppCompatButton
+            style="@style/Button.MindMint.Primary"
             android:id="@+id/okButton"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="52dp"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_brand_gradient"
-            android:fontFamily="@font/inter18regular"
-            android:text="@string/ok"
-            android:textColor="@color/white"
-            android:textSize="16sp" />
+            android:text="@string/ok" />
 
     </LinearLayout>
 

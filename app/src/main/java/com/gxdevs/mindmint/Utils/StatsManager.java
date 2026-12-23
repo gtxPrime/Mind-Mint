@@ -11,6 +11,7 @@ import com.gxdevs.mindmint.db.entities.DailyStatsEntity;
 import com.gxdevs.mindmint.db.entities.HabitCompletionEntity;
 
 import java.util.Calendar;
+import java.util.Date;
 import java.util.Comparator;
 import java.util.List;
 
@@ -65,7 +66,7 @@ public class StatsManager {
         // Start from today and go backwards
         for (int daysBack = 0; daysBack < 365; daysBack++) { // Check up to 1 year
             long dayStart = cal.getTimeInMillis();
-            long dayEnd = dayStart + (24 * 60 * 60 * 1000) - 1;
+            long dayEnd = DateUtils.getEndOfDayMs(new Date(dayStart));
 
             boolean found = false;
             while (completionIndex < completions.size()) {
@@ -82,7 +83,7 @@ public class StatsManager {
             }
 
             if (!found) {
-                if (daysBack > 1) {
+                if (daysBack > 0) { // Only today may still be open
                     break;
                 }
             }
@@ -115,7 +116,8 @@ public class StatsManager {
                 // First completion
                 currentStreak = 1;
             } else {
-                long daysDiff = (completionDate - lastDate) / (24 * 60 * 60 * 1000);
+                long daysDiff = DateUtils.daysBetween(lastDate, completionDate);
+                if (daysDiff == 0) continue;
                 if (daysDiff == 1) {
                     // Consecutive day
                     currentStreak++;
@@ -164,7 +166,7 @@ public class StatsManager {
 
             boolean completedYesterday = false;
             for (HabitCompletionEntity completion : yesterdayCompletions) {
-                if (completion.habit_id.equals(habit.getId())) {
+                if (completion.is_completed && completion.habit_id.equals(habit.getId())) {
                     completedYesterday = true;
                     break;
                 }

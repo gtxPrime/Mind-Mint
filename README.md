@@ -75,7 +75,7 @@
       <p>Hardened committing mechanisms for maximum discipline.</p>
       <ul>
         <li><b>Accessibility Shield:</b> Intercepts and redirects distracting launchers.</li>
-        <li><b>Universal Web Blocker:</b> Stop doomscrolling inside mobile browsers.</li>
+        <li><b>Web Blocker:</b> Block an app fully and its website is blocked in your browser too.</li>
         <li><b>Adult Content Filter:</b> Keyword-aware hosts-level blocking.</li>
         <li><b>Uninstall Protection:</b> Device Admin guard blocks unauthorized app deletion.</li>
       </ul>
@@ -98,7 +98,7 @@
       <ul>
         <li><b>Focus Charts:</b> Visualise sessions by category, time, and length.</li>
         <li><b>Mint Crystals:</b> Earn custom in-app currency for every focused minute.</li>
-        <li><b>Themes Shop:</b> Unlock custom visual styling and crystal shapes.</li>
+        <li><b>Light & Dark Themes:</b> One consistent look across every screen.</li>
         <li><b>Weekly Summaries:</b> Discover biggest distractions and peak hours.</li>
       </ul>
     </td>
@@ -112,66 +112,74 @@
 > [!IMPORTANT]  
 > Protect your focus configurations with multi-tiered security options, custom blocker intensities, and sensory-based bypass challenges.
 
-### 🔑 Settings Lock Profiles
+### 🔑 Settings Lock
+
+Mind Mint asks for your lock before the Blocker opens and before any change that makes blocking weaker.
+
 <table width="100%">
   <tr>
     <th width="30%">Lock Type</th>
     <th width="70%">Description</th>
   </tr>
   <tr>
-    <td><b>Fingerprint / Biometric</b></td>
-    <td>Uses system Face Unlock or Fingerprint scanner to verify identity.</td>
+    <td><b>Device Credentials</b></td>
+    <td>Your phone's fingerprint, face unlock, PIN or pattern.</td>
   </tr>
   <tr>
     <td><b>Custom 6-Digit PIN</b></td>
-    <td>A custom PIN secured via SHA-256 with progressive lockout brute-force cooldowns.</td>
+    <td>A PIN just for Mind Mint, stored as a salted PBKDF2 hash, with longer waits after wrong tries.</td>
+  </tr>
+  <tr>
+    <td><b>Maths Challenge</b></td>
+    <td>Solve an equation to get in.</td>
+  </tr>
+  <tr>
+    <td><b>Long Sentences</b></td>
+    <td>Type a long quote exactly.</td>
   </tr>
   <tr>
     <td><b>1-Day Lockout</b></td>
-    <td>Locks all settings, app updates, and configuration parameters for a full 24 hours.</td>
+    <td>A 24-hour wait before settings can be changed.</td>
   </tr>
 </table>
 
-### ⚡ Blocker Intensity Levels
+### ⚡ Blocker Levels
+
+From gentlest to strictest:
+
 <table width="100%">
   <tr>
-    <th width="20%">Level</th>
-    <th width="30%">Name</th>
-    <th width="50%">Behavior</th>
+    <th width="30%">Level</th>
+    <th width="70%">What happens</th>
   </tr>
   <tr>
-    <td><b>Level 0</b></td>
-    <td><b>NONE</b></td>
-    <td>The blocker and scroll trackers are inactive.</td>
+    <td><b>Off</b></td>
+    <td>Nothing is blocked.</td>
   </tr>
   <tr>
-    <td><b>Level 1</b></td>
-    <td><b>FRICTION</b></td>
-    <td>Complete a mindfulness challenge to get a temporary bypass.</td>
+    <td><b>Reminder</b></td>
+    <td>Pop-ups nudge you while you scroll. Apps still open.</td>
   </tr>
   <tr>
-    <td><b>Level 2</b></td>
-    <td><b>REMINDER</b></td>
-    <td>Non-blocking warnings pop up periodically during app usage.</td>
+    <td><b>Friction</b></td>
+    <td>Solve a challenge each time you open an app.</td>
   </tr>
   <tr>
-    <td><b>Level 3</b></td>
-    <td><b>TEMP LOCK</b></td>
-    <td>Hard lock blocks the app once scroll limits or daily time limits are reached.</td>
+    <td><b>Temp Lock</b></td>
+    <td>Apps lock for 24 hours once you hit your daily limit.</td>
   </tr>
   <tr>
-    <td><b>Level 4</b></td>
-    <td><b>PERMANENT</b></td>
-    <td>Absolute lock. Settings adjustments and bypass challenges are locked out.</td>
+    <td><b>Permanent</b></td>
+    <td>Apps never open. Leaving this level takes 24 hours.</td>
   </tr>
 </table>
 
 ### 📳 Bypass Challenges (Frictions)
 To unlock a temporary bypass window, choose one of the following sensory challenges:
 * 🧮 **Math:** Solve randomly generated equations to reset focus.
-* 📳 **Shake:** Vigorously shake the phone to stimulate physical activity.
-* 🗣️ **Scream:** Vocalize out loud to trigger auditory feedback and release dopamine.
-* 💨 **Breath:** Take a guided 10-second deep breathing pause to restore mindfulness.
+* 📳 **Shake:** Shake your phone hard for 12 seconds.
+* 🗣️ **Scream:** Scream or blow into the mic for 3 seconds.
+* 💨 **Breathe:** Hold a button for 10 seconds and think it over.
 
 ---
 
@@ -218,6 +226,8 @@ Mind Mint supports precise blocking and scroll tracking for the following **8 ma
   </tr>
 </table>
 
+<p align="center">Block only the doomscrolling part, such as Shorts or Reels, or the full app and its website. Modified and lite versions are covered too.</p>
+
 <p align="center"><i>...with support for more apps coming soon!</i> 🚀</p>
 
 ---
@@ -227,16 +237,16 @@ Mind Mint supports precise blocking and scroll tracking for the following **8 ma
 <div align="center">
 <table>
   <tr>
-    <td><img src="./screenshots/0.jpg" width="185"/></td>
-    <td><img src="./screenshots/1.jpg" width="185"/></td>
-    <td><img src="./screenshots/2.jpg" width="185"/></td>
-    <td><img src="./screenshots/3.jpg" width="185"/></td>
+    <td align="center"><img src="./screenshots/home.jpg" width="185" alt="Home"/><br/><sub><b>Home</b></sub></td>
+    <td align="center"><img src="./screenshots/blocker.jpg" width="185" alt="Blocker"/><br/><sub><b>Blocker</b></sub></td>
+    <td align="center"><img src="./screenshots/blocker-levels.jpg" width="185" alt="Blocker levels"/><br/><sub><b>Blocker levels</b></sub></td>
+    <td align="center"><img src="./screenshots/focus.jpg" width="185" alt="Focus Mode"/><br/><sub><b>Focus Mode</b></sub></td>
   </tr>
   <tr>
-    <td><img src="./screenshots/4.jpg" width="185"/></td>
-    <td><img src="./screenshots/5.jpg" width="185"/></td>
-    <td><img src="./screenshots/6.jpg" width="185"/></td>
-    <td></td>
+    <td align="center"><img src="./screenshots/new-task.jpg" width="185" alt="New task"/><br/><sub><b>New task</b></sub></td>
+    <td align="center"><img src="./screenshots/habits.jpg" width="185" alt="Habits"/><br/><sub><b>Habits</b></sub></td>
+    <td align="center"><img src="./screenshots/stats.jpg" width="185" alt="Stats"/><br/><sub><b>Stats</b></sub></td>
+    <td align="center"><img src="./screenshots/home-light.jpg" width="185" alt="Light theme"/><br/><sub><b>Light theme</b></sub></td>
   </tr>
 </table>
 </div>
@@ -319,7 +329,9 @@ Mind Mint supports precise blocking and scroll tracking for the following **8 ma
 
 ## <a id="-installation"></a>📥 Installation
 
-Mind Mint is currently in active development. Build it from source:
+Get it on [Google Play](https://play.google.com/store/apps/details?id=com.gxdevs.mindmint) or download the APK from [Releases](https://github.com/gtxPrime/Mind-Mint/releases/latest).
+
+To build it from source:
 
 1. **Clone the repository**
    ```bash
@@ -331,9 +343,6 @@ Mind Mint is currently in active development. Build it from source:
    cp gradle.properties.example gradle.properties
    ```
 4. **Sync Gradle** and hit **Run**
-
-> [!NOTE]  
-> A release APK will be available in the [Releases](https://github.com/gtxPrime/Mind-Mint/releases) section soon.
 
 ---
 
@@ -348,7 +357,7 @@ Contributions are welcome, whether it's a bug fix, a new feature, or a documenta
 4. **Push to the Branch** (`git push origin feature/AmazingFeature`)
 5. **Open a Pull Request**
 
-> Current focus areas: UI animations (Lottie), widget improvements, and the upcoming Lock Types system.
+> Current focus areas: UI animations (Lottie) and widget improvements.
 
 </details>
 

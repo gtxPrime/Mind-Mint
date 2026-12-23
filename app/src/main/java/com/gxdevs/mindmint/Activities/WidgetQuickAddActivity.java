@@ -73,10 +73,4 @@ public class WidgetQuickAddActivity extends AppCompatActivity implements AddTask
                 new ComponentName(this, TasksWidgetProvider.class));
         appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_list_view);
     }
-
-    @Override
-    public void onBackPressed() {
-        super.onBackPressed();
-        finish();
-    }
 }

@@ -44,7 +44,6 @@ public class StreakManager {
         }
 
         int streak = 0;
-        int expectedCount = allHabits.size();
 
         // Normalize calendar to start of today (midnight)
         Calendar cal = Calendar.getInstance();
@@ -55,8 +54,7 @@ public class StreakManager {
 
         // Check today first — if today is not fully completed, start checking from yesterday
         long todayStart = cal.getTimeInMillis();
-        long todayEnd = todayStart + (24L * 60 * 60 * 1000) - 1;
-        boolean todayComplete = habitCompletionDao.getUniqueHabitsCompletedForDate(todayStart, todayEnd) >= expectedCount;
+        boolean todayComplete = isDayComplete(allHabits, todayStart);
 
         if (!todayComplete) {
             // Start counting from yesterday
@@ -65,11 +63,7 @@ public class StreakManager {
 
         // Walk backwards day by day — stop the moment a day is broken (consecutive streak)
         for (int daysBack = 0; daysBack < 730; daysBack++) {
-            long dayStart = cal.getTimeInMillis();
-            long dayEnd = dayStart + (24L * 60 * 60 * 1000) - 1;
-
-            int actualCount = habitCompletionDao.getUniqueHabitsCompletedForDate(dayStart, dayEnd);
-            boolean allCompleted = actualCount >= expectedCount;
+            boolean allCompleted = isDayComplete(allHabits, cal.getTimeInMillis());
 
             if (allCompleted) {
                 streak++;
@@ -81,6 +75,16 @@ public class StreakManager {
         }
 
         streakPrefs.setStreak(streak);
+    }
+
+    /** A day counts when every habit that existed then was done, so adding a habit keeps the streak. */
+    private boolean isDayComplete(List<HabitEntity> habits, long dayStart) {
+        long dayEnd = DateUtils.getEndOfDayMs(new Date(dayStart));
+        int expected = 0;
+        for (HabitEntity habit : habits) {
+            if (habit.created_at_ms <= dayEnd) expected++;
+        }
+        return expected > 0 && habitCompletionDao.getUniqueHabitsCompletedForDate(dayStart, dayEnd) >= expected;
     }
 
     public int getGlobalStreak() {
@@ -124,8 +128,7 @@ public class StreakManager {
             if (lastDateMs == 0) {
                 currentRun = 1;
             } else {
-                long diff = dateMs - lastDateMs;
-                long daysDiff = diff / (24 * 60 * 60 * 1000); // approx
+                long daysDiff = DateUtils.daysBetween(lastDateMs, dateMs);
 
                 if (daysDiff == 0) {
                     // Duplicate day, ignore

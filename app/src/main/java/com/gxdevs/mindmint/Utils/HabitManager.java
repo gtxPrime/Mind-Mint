@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import com.gxdevs.mindmint.Models.Habit;
+import com.gxdevs.mindmint.Models.Task;
 import com.gxdevs.mindmint.R;
 import com.gxdevs.mindmint.db.Converters;
 import com.gxdevs.mindmint.db.MindMintRoomDatabase;
@@ -45,14 +46,6 @@ public class HabitManager {
         prefs.edit().clear().apply();
     }
 
-    public void saveHabits(List<Habit> habits) {
-        habitDao.deleteAll();
-        List<HabitEntity> entities = new ArrayList<>();
-        for (Habit h : habits)
-            entities.add(toHabitEntity(h));
-        habitDao.insertAll(entities);
-    }
-
     public List<Habit> loadHabits() {
         List<HabitEntity> entities = habitDao.getAll();
         List<Habit> out = new ArrayList<>();
@@ -87,7 +80,10 @@ public class HabitManager {
     }
 
     private HabitEntity toHabitEntity(Habit h) {
-        HabitEntity e = new HabitEntity();
+        // Start from the stored row: Habit doesn't carry the frequency fields or the best streak
+        HabitEntity e = habitDao.getById(h.getId());
+        if (e == null) e = new HabitEntity();
+        if (e.frequency_goal == null) e.frequency_goal = "DAILY";
         e.id = h.getId();
         e.name = h.getName();
         e.reason = h.getReason();
@@ -111,7 +107,6 @@ public class HabitManager {
         e.created_at_ms = toMs(h.getCreatedAt());
         e.last_completed_date_ms = toMs(h.getLastCompletedDate());
         e.current_streak_days = h.getCurrentStreakDays();
-        e.max_streak_days = 0; // Not used anymore, kept for database compatibility
         e.milestone_index = h.getMilestoneIndex();
         e.is_ask_emotion = h.isAskEmotion();
         e.is_goal_tracking = h.isGoalTracking();
@@ -154,7 +149,7 @@ public class HabitManager {
         h.setCreatedAt(fromMs(e.created_at_ms));
         h.setLastCompletedDate(e.last_completed_date_ms > 0 ? new Date(e.last_completed_date_ms) : null);
         h.setCurrentStreakDays(e.current_streak_days);
-        h.setMaxStreakDays(0);
+        h.setMaxStreakDays(e.max_streak_days);
         h.setMilestoneIndex(e.milestone_index);
         h.setAskEmotion(e.is_ask_emotion);
         h.setGoalTracking(e.is_goal_tracking);
@@ -186,12 +181,6 @@ public class HabitManager {
         return last.get(Calendar.YEAR) == now.get(Calendar.YEAR) && last.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR);
     }
 
-    private boolean checkDbCompletion(String habitId, long dateMs) {
-        long start = DateUtils.getStartOfDayMs(new Date(dateMs));
-        long end = DateUtils.getEndOfDayMs(new Date(dateMs));
-        return habitCompletionDao.getVolumeInRange(habitId, start, end) > 0;
-    }
-
     public void markHabit(Habit habit) {
         markHabit(habit, null);
     }
@@ -215,54 +204,47 @@ public class HabitManager {
             return;
         }
 
-        Date today = new Date();
-        habit.setLastCompletedDate(today);
+        int count = habit.isGoalTracking() ? Math.max(1, habit.getTargetCount()) : 1;
+        // Turns today's partial progress into a completion instead of adding a second record
+        HabitCompletionEntity record = todayRecord(habit);
+        record.count = count;
+        record.is_completed = true;
+        if (emotion != null) record.emotion = emotion;
+        habitCompletionDao.insert(record);
 
-        // Continue streak logic (Model Update)
-        String yesterday = DateUtils.getYesterdayDateString();
-        long yesterdayStart = DateUtils.getStartOfDayMs(yesterday);
-        long yesterdayEnd = DateUtils.getEndOfDayMs(yesterday);
-        List<HabitCompletionEntity> yesterdayCompletions = habitCompletionDao.getByHabitIdAndDateRange(
-                habit.getId(), yesterdayStart, yesterdayEnd);
-
-        if (!yesterdayCompletions.isEmpty()) {
-            habit.setCurrentStreakDays(habit.getCurrentStreakDays() + 1);
-        } else {
-            habit.setCurrentStreakDays(1);
-        }
-
-        // DB Insert (Single Source of Truth)
-        // Ensure no dupe for today
-        if (!checkDbCompletion(habit.getId(), now)) {
-            HabitCompletionEntity entity = new HabitCompletionEntity();
-            entity.habit_id = habit.getId();
-            entity.completion_date_ms = now;
-            entity.day_part = Converters.calculateDayPart(now);
-            entity.adjusted_date_ms = Converters.calculateAdjustedDate(now, 0);
-            entity.count = 1;
-            entity.is_completed = true;
-            entity.emotion = emotion;
-            habitCompletionDao.insert(entity);
-        }
-
-        // Update Progress Model
-        int newProgress = getNewProgress(habit);
-
-        habit.setCurrentProgress(newProgress);
+        habit.setLastCompletedDate(new Date(now));
+        habit.setCurrentProgress(count);
         habit.setLastProgressDateMs(now);
         updateHabit(habit);
-
-        // Recalculate
-        streakManager.recalculateHabitStreaks(habit.getId());
-        streakManager.recalculateOverallStreak();
-
-        // Stats
-        StatsManager statsManager = new StatsManager(context);
-        statsManager.updateTodayStats();
+        refreshStreaks(habit);
     }
 
-    private static int getNewProgress(Habit habit) {
-        return habit.getCurrentProgress() + 1;
+    /** Recalculates the streaks from the completion records and copies the result into {@code habit}. */
+    private void refreshStreaks(Habit habit) {
+        streakManager.recalculateHabitStreaks(habit.getId());
+        streakManager.recalculateOverallStreak();
+        HabitEntity stored = habitDao.getById(habit.getId());
+        if (stored != null) {
+            habit.setCurrentStreakDays(stored.current_streak_days);
+            habit.setMaxStreakDays(stored.max_streak_days);
+            habit.setLastCompletedDate(fromMs(stored.last_completed_date_ms));
+        }
+        new StatsManager(context).updateTodayStats();
+    }
+
+    /**
+     * Completes a habit once every task linked to it is done.
+     *
+     * @return true if the habit was completed by this call
+     */
+    public boolean completeIfLinkedTasksDone(String habitId) {
+        for (Task task : new TaskManager(context).loadTasks()) {
+            if (habitId.equals(task.getHabitId()) && !task.isCompleted()) return false;
+        }
+        Habit habit = getHabitById(habitId);
+        if (habit == null || isCompletedToday(habit)) return false;
+        markHabit(habit);
+        return true;
     }
 
     public void unmarkHabit(Habit habit) {
@@ -271,24 +253,14 @@ public class HabitManager {
 
         Date today = new Date();
 
-        // Model Reset
-        habit.setLastCompletedDate(null);
-        if (habit.getCurrentStreakDays() > 0)
-            habit.setCurrentStreakDays(habit.getCurrentStreakDays() - 1);
-
-        habit.setCurrentProgress(0); // Reset progress on unmark
+        habit.setCurrentProgress(0);
         updateHabit(habit);
 
         // DB Removal (Safe Range)
         long start = DateUtils.getStartOfDayMs(today);
         long end = DateUtils.getEndOfDayMs(today);
         habitCompletionDao.deleteByHabitIdAndDateRange(habit.getId(), start, end);
-
-        streakManager.recalculateHabitStreaks(habit.getId());
-        streakManager.recalculateOverallStreak();
-
-        StatsManager statsManager = new StatsManager(context);
-        statsManager.updateTodayStats();
+        refreshStreaks(habit);
     }
 
     // UPDATED: Robust Progress Update
@@ -317,7 +289,6 @@ public class HabitManager {
                 habit.setLastProgressDateMs(System.currentTimeMillis());
 
                 markHabit(habit);
-                // markHabit sets progress = current + 1, force it back
                 habit.setCurrentProgress(progress);
                 updateHabit(habit);
 
@@ -366,26 +337,24 @@ public class HabitManager {
     }
 
     private void ensureTodayProgressRecord(Habit habit, int count, boolean isCompleted) {
+        HabitCompletionEntity record = todayRecord(habit);
+        record.count = count;
+        record.is_completed = isCompleted;
+        habitCompletionDao.insert(record);
+    }
+
+    /** Today's stored record, or a new one that isn't stored yet. */
+    private HabitCompletionEntity todayRecord(Habit habit) {
+        List<HabitCompletionEntity> list = habitCompletionDao.getByHabitIdAndDateRange(habit.getId(),
+                DateUtils.getStartOfTodayMs(), DateUtils.getEndOfTodayMs());
+        if (!list.isEmpty()) return list.get(0);
         long now = System.currentTimeMillis();
-        long start = DateUtils.getStartOfDayMs(DateUtils.getTodayDateString());
-        long end = DateUtils.getEndOfDayMs(DateUtils.getTodayDateString());
-
-        List<HabitCompletionEntity> list = habitCompletionDao.getByHabitIdAndDateRange(habit.getId(), start, end);
-        HabitCompletionEntity entity;
-
-        if (!list.isEmpty()) {
-            entity = list.get(0);
-            // Don't change emotion or other fields if they exist
-        } else {
-            entity = new HabitCompletionEntity();
-            entity.habit_id = habit.getId();
-            entity.completion_date_ms = now;
-            entity.day_part = Converters.calculateDayPart(now);
-            entity.adjusted_date_ms = Converters.calculateAdjustedDate(now, 0);
-        }
-        entity.count = count;
-        entity.is_completed = isCompleted;
-        habitCompletionDao.insert(entity);
+        HabitCompletionEntity record = new HabitCompletionEntity();
+        record.habit_id = habit.getId();
+        record.completion_date_ms = now;
+        record.day_part = Converters.calculateDayPart(now);
+        record.adjusted_date_ms = Converters.calculateAdjustedDate(now, 0);
+        return record;
     }
 
     public void toggleHistoryCompletion(String habitId, long dateMs, boolean isCompleted) {

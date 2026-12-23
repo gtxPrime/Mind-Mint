@@ -48,6 +48,8 @@ import com.gxdevs.mindmint.Receivers.MindMintDeviceAdminReceiver;
 import com.gxdevs.mindmint.Services.AppUsageAccessibilityService;
 import com.gxdevs.mindmint.Utils.AlarmUtils;
 import com.gxdevs.mindmint.Utils.BackupManager;
+import com.gxdevs.mindmint.Utils.FocusScheduleManager;
+import com.gxdevs.mindmint.Utils.ProtectionRules;
 import com.gxdevs.mindmint.Utils.SettingsLockManager;
 import com.gxdevs.mindmint.Utils.Utils;
 import com.gxdevs.mindmint.Utils.AnimUtils;
@@ -56,7 +58,6 @@ import com.gxdevs.mindmint.Utils.ChallengeLockManager;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 import com.google.android.material.button.MaterialButton;
 
@@ -67,7 +68,6 @@ public class SettingsFragment extends Fragment {
     private static final int ID_THEME = 9;
     private static final int ID_SCROLL_COUNTER = 10;
     private static final int ID_SCROLL_TAB = 11;
-    private static final int ID_ROUTINES = 15;
     private static final int ID_BLOCKER_BYPASS_DURATION = 18;
     private static final int ID_PERM_ACCESSIBILITY = 100;
     private static final int ID_PERM_NOTIFICATION = 101;
@@ -84,9 +84,6 @@ public class SettingsFragment extends Fragment {
     private ActivityResultLauncher<String> notificationPermissionLauncher;
     private ActivityResultLauncher<Intent> exportLauncher;
     private ActivityResultLauncher<Intent> importLauncher;
-    private ActivityResultLauncher<Intent> challengeLauncher;
-    private Runnable pendingAuthCallback;
-    private Runnable pendingCancelCallback;
     private DevicePolicyManager devicePolicyManager;
     private ComponentName deviceAdminComponent;
     private boolean batteryOptimizationIgnored = false;
@@ -128,16 +125,8 @@ public class SettingsFragment extends Fragment {
                 result -> {
                     if (result.getResultCode() == RESULT_OK && result.getData() != null) {
                         android.net.Uri uri = result.getData().getData();
-                        if (uri != null) {
-                            try {
-                                BackupManager.exportData(requireContext(), uri);
-                                Toast.makeText(requireContext(), "Backup exported successfully", Toast.LENGTH_SHORT)
-                                        .show();
-                            } catch (Exception e) {
-                                Toast.makeText(requireContext(), "Export failed: " + e.getMessage(), Toast.LENGTH_SHORT)
-                                        .show();
-                            }
-                        }
+                        if (uri != null) runBackupTask("Backup exported", "Export failed", false,
+                                context -> BackupManager.exportData(context, uri));
                     }
                 });
 
@@ -146,19 +135,38 @@ public class SettingsFragment extends Fragment {
                 result -> {
                     if (result.getResultCode() == RESULT_OK && result.getData() != null) {
                         android.net.Uri uri = result.getData().getData();
-                        if (uri != null) {
-                            try {
-                                BackupManager.importData(requireContext(), uri, isImportOverride);
-                                Toast.makeText(requireContext(), "Data imported successfully", Toast.LENGTH_SHORT)
-                                        .show();
-                                refreshList();
-                            } catch (Exception e) {
-                                Toast.makeText(requireContext(), "Import failed: " + e.getMessage(), Toast.LENGTH_SHORT)
-                                        .show();
-                            }
-                        }
+                        boolean override = isImportOverride;
+                        if (uri != null) runBackupTask("Data imported. Locks and blocking strength were not changed.",
+                                "Import failed", true, context -> {
+                                    BackupManager.importData(context, uri, override);
+                                    new FocusScheduleManager(context).rescheduleAll();
+                                });
                     }
                 });
+    }
+
+    private interface BackupTask {
+        void run(Context context) throws Exception;
+    }
+
+    private void runBackupTask(String done, String failed, boolean refresh, BackupTask task) {
+        Context app = requireContext().getApplicationContext();
+        Handler main = new Handler(android.os.Looper.getMainLooper());
+        new Thread(() -> {
+            String message;
+            try {
+                task.run(app);
+                message = done;
+            } catch (Exception e) {
+                android.util.Log.e("SettingsFragment", failed, e);
+                message = failed + ": " + e.getMessage();
+            }
+            String result = message;
+            main.post(() -> {
+                Toast.makeText(app, result, Toast.LENGTH_LONG).show();
+                if (refresh && isAdded()) refreshList();
+            });
+        }, "backup").start();
     }
 
     /** Returns true only when this fragment is the page currently shown by the host ViewPager2. */
@@ -281,11 +289,13 @@ public class SettingsFragment extends Fragment {
 
             @Override
             public void onImport(boolean override) {
-                isImportOverride = override;
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("*/*");
-                importLauncher.launch(intent);
+                authenticateToChangeSetting("Import a backup", () -> {
+                    isImportOverride = override;
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    importLauncher.launch(intent);
+                }, null);
             }
         });
 
@@ -311,8 +321,8 @@ public class SettingsFragment extends Fragment {
         settingsItems.add(new SettingsItem(SettingsItem.TYPE_HEADER, "FOCUS CONTROLS"));
 
         boolean isKeepAlive = defaultSharedPreferences.getBoolean("keepServiceAlive", false);
-        settingsItems.add(new SettingsItem(ID_KEEP_ALIVE, SettingsItem.TYPE_SWITCH, "Keep service alive",
-                "Prevent OS from killing app", R.drawable.zap, grayIcon).setSwitch(true, isKeepAlive, (buttonView, isChecked) -> {
+        settingsItems.add(new SettingsItem(ID_KEEP_ALIVE, SettingsItem.TYPE_SWITCH, "Keep blocking running",
+                "Stops the phone from closing Mind Mint in the background", R.drawable.zap, grayIcon).setSwitch(true, isKeepAlive, (buttonView, isChecked) -> {
             lockedSwitchAction("Change Keep service alive", buttonView, !isChecked, isChecked, () -> handleKeepAliveToggle(buttonView, isChecked));
         }));
 
@@ -341,8 +351,8 @@ public class SettingsFragment extends Fragment {
 
         settingsItems.add(new SettingsItem(SettingsItem.TYPE_HEADER, "BLOCKING RULES"));
 
-        settingsItems.add(new SettingsItem(999, SettingsItem.TYPE_SWITCH, "Blocker & Lock Center",
-                "Configure app blockers, challenges, limits, and settings locks",
+        settingsItems.add(new SettingsItem(999, SettingsItem.TYPE_SWITCH, "Blocker",
+                "Apps, websites, challenges, limits and locks",
                 R.drawable.shield, purpleIcon)
                 .setIconValues(R.drawable.shape_circle, popupBg)
                 .setSwitch(false, false, null)
@@ -351,16 +361,6 @@ public class SettingsFragment extends Fragment {
                     Intent intent = new Intent(requireContext(), com.gxdevs.mindmint.Activities.BlockerControlActivity.class);
                     startActivity(intent);
                 }));
-
-        settingsItems.add(new SettingsItem(SettingsItem.TYPE_HEADER, "UPCOMING FEATURES"));
-
-        int orangeIcon = Color.parseColor("#FF9800");
-        settingsItems.add(new SettingsItem(ID_ROUTINES, SettingsItem.TYPE_SWITCH,
-                "Routines", "Coming Soon \uD83D\uDE80",
-                R.drawable.alarm, orangeIcon)
-                .setIconValues(R.drawable.shape_circle, Color.parseColor("#33FF9800"))
-                .setOnClickListener(v ->
-                        Toast.makeText(requireContext(), "Coming Soon \uD83D\uDE80", Toast.LENGTH_SHORT).show()));
 
         // App Blocker Challenge shifted to BLOCKING RULES
 
@@ -389,8 +389,8 @@ public class SettingsFragment extends Fragment {
 
         if (!isAccessibilityPermissionGranted(requireContext())) {
             settingsItems.add(new SettingsItem(ID_PERM_ACCESSIBILITY, SettingsItem.TYPE_PERMISSION,
-                    "Permission Required",
-                    "Accessibility permission is required for scroll count, blocking and other stats.",
+                    "Blocking is off",
+                    "Turn on accessibility access so Mind Mint can block apps and count scrolls.",
                     android.R.drawable.ic_dialog_alert, statusErrorIcon)
                     .setPermissionColors(statusErrorBg, statusErrorIcon, statusErrorText, statusErrorIcon,
                             statusErrorIcon)
@@ -400,8 +400,8 @@ public class SettingsFragment extends Fragment {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (!isNotificationPermissionGranted()) {
                 settingsItems.add(new SettingsItem(ID_PERM_NOTIFICATION, SettingsItem.TYPE_PERMISSION,
-                        "Permission Required",
-                        "Provide notification permission to show notifications on time",
+                        "Allow notifications",
+                        "Get your reminders and focus alerts.",
                         R.drawable.bell, statusInfoIcon)
                         .setPermissionColors(0, statusInfoIcon, textTertiary, textTertiary, textPrimary)
                         .setOnClickListener(v -> showNotificationPermissionBottomSheet()));
@@ -412,7 +412,7 @@ public class SettingsFragment extends Fragment {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (!isAlarmPermissionGranted()) {
                 settingsItems.add(new SettingsItem(ID_PERM_ALARM, SettingsItem.TYPE_PERMISSION,
-                        "Alarm Permission",
+                        "Allow exact alarms",
                         getString(R.string.accurate),
                         R.drawable.alarm, statusWarningIcon)
                         .setPermissionColors(0, statusWarningIcon, textTertiary, textTertiary, textPrimary)
@@ -471,7 +471,8 @@ public class SettingsFragment extends Fragment {
             defaultSharedPreferences.edit().putBoolean("keepServiceAlive", true).apply();
             AlarmUtils.scheduleAlarm(requireContext());
             // Force immediate update
-            requireContext().sendBroadcast(new Intent(AppUsageAccessibilityService.ACTION_UPDATE_KEEP_ALIVE));
+            requireContext().sendBroadcast(new Intent(AppUsageAccessibilityService.ACTION_UPDATE_KEEP_ALIVE)
+                    .setPackage(requireContext().getPackageName()));
         } else {
             defaultSharedPreferences.edit().putBoolean("keepServiceAlive", false).apply();
             AlarmUtils.cancelAlarm(requireContext());
@@ -576,22 +577,6 @@ public class SettingsFragment extends Fragment {
     private void registerForPermission() {
         batteryOptimizationLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(),
                 result -> {
-                    refreshList();
-                });
-
-        challengeLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(),
-                result -> {
-                    if (result.getResultCode() == RESULT_OK) {
-                        if (pendingAuthCallback != null) {
-                            pendingAuthCallback.run();
-                        }
-                    } else {
-                        if (pendingCancelCallback != null) {
-                            pendingCancelCallback.run();
-                        }
-                    }
-                    pendingAuthCallback = null;
-                    pendingCancelCallback = null;
                     refreshList();
                 });
 
@@ -726,61 +711,22 @@ public class SettingsFragment extends Fragment {
      * before allowing a sensitive change. Calls onAuthenticated when verified.
      */
     private void authenticateToChangeSetting(String reason, Runnable onAuthenticated, Runnable onCancelled) {
-        SettingsLockManager lm = new SettingsLockManager(requireContext());
-        if (!lm.isLockEnabled()) {
-            onAuthenticated.run();
-            return;
-        }
-
-        String settingsLockType = defaultSharedPreferences.getString(ChallengeLockManager.PREF_SETTINGS_LOCK_TYPE, "device");
-
-        if ("device".equals(settingsLockType) || "custom".equals(settingsLockType)) {
-            lm.authenticate(requireActivity(), reason, new SettingsLockManager.AuthCallback() {
-                @Override
-                public void onSuccess() {
-                    onAuthenticated.run();
-                }
-
-                @Override
-                public void onFailure(String reason2) {
-                    if (onCancelled != null) onCancelled.run();
-                    if (!"Cancelled".equals(reason2)) {
-                        Toast.makeText(requireContext(), reason2, Toast.LENGTH_SHORT).show();
+        new SettingsLockManager(requireContext()).authorizeWeakening(requireActivity(), reason,
+                new SettingsLockManager.AuthCallback() {
+                    @Override
+                    public void onSuccess() {
+                        if (isAdded()) onAuthenticated.run();
                     }
-                }
-            });
-        } else {
-            // It's a challenge lock type!
-            if ("oneday".equals(settingsLockType)) {
-                ChallengeLockManager clm = new ChallengeLockManager(requireContext());
-                if (clm.isSettingsOneDayLockActive()) {
-                    long remainingMs = clm.getSettingsOneDayLockRemainingMs();
-                    if (remainingMs <= 0) {
-                        Toast.makeText(requireContext(),
-                                "Settings are locked under 1-Day lockout. (Clock tampering detected)",
-                                Toast.LENGTH_LONG).show();
-                    } else {
-                        long hours = remainingMs / (60 * 60 * 1000L);
-                        long minutes = (remainingMs / (60 * 1000L)) % 60;
-                        long seconds = (remainingMs / 1000L) % 60;
-                        Toast.makeText(requireContext(),
-                                String.format(Locale.US, "Settings are locked under 1-Day lockout. Remaining: %02dh %02dm %02ds", hours, minutes, seconds),
-                                Toast.LENGTH_LONG).show();
-                    }
-                    if (onCancelled != null) onCancelled.run();
-                } else {
-                    onAuthenticated.run();
-                }
-                return;
-            }
 
-            Intent challengeIntent = new Intent(requireContext(), com.gxdevs.mindmint.Activities.LockChallengeActivity.class);
-            challengeIntent.putExtra(com.gxdevs.mindmint.Activities.LockChallengeActivity.EXTRA_LOCK_TYPE, settingsLockType);
-            challengeIntent.putExtra(com.gxdevs.mindmint.Activities.LockChallengeActivity.EXTRA_IS_SETTINGS_LOCK, true);
-            this.pendingAuthCallback = onAuthenticated;
-            this.pendingCancelCallback = onCancelled;
-            challengeLauncher.launch(challengeIntent);
-        }
+                    @Override
+                    public void onFailure(String error) {
+                        if (!isAdded()) return;
+                        if (onCancelled != null) onCancelled.run();
+                        if (!"Cancelled".equals(error)) {
+                            Toast.makeText(requireContext(), error, Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
     }
 
     private void authenticateToChangeSetting(Runnable onAuthenticated) {
@@ -791,7 +737,7 @@ public class SettingsFragment extends Fragment {
         SettingsLockManager lm = new SettingsLockManager(requireContext());
 
         // Lock is only required when TURNING OFF (disabling a feature)
-        if (!lm.isLockEnabled() || isChecked) {
+        if (isChecked || !lm.needsWeakeningCheck()) {
             onVerifiedAndChanged.run();
             refreshList();
             return;
@@ -817,7 +763,7 @@ public class SettingsFragment extends Fragment {
         if (stop == oldIntensity) return;
 
         SettingsLockManager lm = new SettingsLockManager(requireContext());
-        if (lm.isLockEnabled() && stop < oldIntensity) {
+        if (ProtectionRules.isWeakerLevel(requireContext(), oldIntensity, stop) && lm.needsWeakeningCheck()) {
             authenticateToChangeSetting("Change Blocker Intensity", () -> {
                 confirmAndApplyBlockerIntensity(stop);
             }, this::refreshList);
@@ -841,6 +787,7 @@ public class SettingsFragment extends Fragment {
     private void saveBlockerIntensity(int stop) {
         SharedPreferences.Editor editor = defaultSharedPreferences.edit();
         editor.putInt(ChallengeLockManager.PREF_BLOCKER_INTENSITY, stop);
+        new ChallengeLockManager(requireContext()).clearPermanentRelease();
 
         switch (stop) {
             case 0: // None

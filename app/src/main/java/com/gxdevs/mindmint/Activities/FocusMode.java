@@ -72,16 +72,15 @@ import com.google.android.material.textview.MaterialTextView;
 import com.google.android.material.timepicker.MaterialTimePicker;
 import com.google.android.material.timepicker.TimeFormat;
 import com.gxdevs.mindmint.Adapters.FocusScheduleAdapter;
-import com.gxdevs.mindmint.Models.Habit;
 import com.gxdevs.mindmint.Utils.CustomDialogUtils;
 import com.gxdevs.mindmint.Utils.FocusScheduleManager;
 import com.gxdevs.mindmint.Utils.HabitManager;
-import com.gxdevs.mindmint.Utils.StreakManager;
 import com.gxdevs.mindmint.Utils.TaskNotificationManager;
 import com.gxdevs.mindmint.Views.NebulaStarfieldView;
 import com.gxdevs.mindmint.R;
 import com.gxdevs.mindmint.Services.FocusService;
 import com.gxdevs.mindmint.Utils.MintCrystals;
+import com.gxdevs.mindmint.Utils.PauseManager;
 import com.gxdevs.mindmint.Utils.Utils;
 import com.gxdevs.mindmint.Views.RevealMaskImageView;
 import com.gxdevs.mindmint.db.MindMintRoomDatabase;
@@ -260,7 +259,7 @@ public class FocusMode extends AppCompatActivity {
                     if (isBound && focusService != null) {
                         focusService.stopService();
                     }
-                    sendBroadcast(new Intent(FocusService.ACTION_TASK_FOCUS_UPDATE));
+                    sendBroadcast(new Intent(FocusService.ACTION_TASK_FOCUS_UPDATE).setPackage(getPackageName()));
                     finish();
                 });
     }
@@ -273,54 +272,25 @@ public class FocusMode extends AppCompatActivity {
         if (linkedTaskIdExtra == null || linkedTaskIdExtra.isEmpty()) return;
 
         TaskManager tm = new TaskManager(this);
-        List<Task> tasks = tm.loadTasks();
-        boolean updated = false;
-        Task completedTask = null;
-        for (Task t : tasks) {
-            if (t.getId().equals(linkedTaskIdExtra)) {
-                t.setCompleted(true);
-                t.setCompletedDate(new java.util.Date());
-                t.setFocusStatus("IDLE");
-                updated = true;
-                completedTask = t;
-                break;
-            }
-        }
-        if (updated) {
-            tm.saveTasks(tasks);
+        Task completedTask = tm.getTaskById(linkedTaskIdExtra);
+        if (completedTask != null && !completedTask.isCompleted()) {
+            completedTask.setCompleted(true);
+            completedTask.setCompletedDate(new java.util.Date());
+            completedTask.setFocusStatus("IDLE");
+            tm.updateTask(completedTask);
+            new TaskNotificationManager(this).cancelTaskReminder(completedTask);
 
             if (!completedTask.isHabit()) {
                 new MintCrystals(this).addCoins(2);
-            }
-            new TaskNotificationManager(this).cancelTaskReminder(completedTask);
-
-            if (completedTask.isHabit() && completedTask.getHabitId() != null) {
-                HabitManager hm = new HabitManager(this);
-                boolean allComplete = true;
-                for (Task t : tasks) {
-                    if (completedTask.getHabitId().equals(t.getHabitId()) && !t.isCompleted()) {
-                        allComplete = false;
-                        break;
-                    }
-                }
-                if (allComplete) {
-                    List<Habit> habits = hm.loadHabits();
-                    for (Habit h : habits) {
-                        if (h.getId().equals(completedTask.getHabitId())) {
-                            h.markDoneToday();
-                            break;
-                        }
-                    }
-                    hm.saveHabits(habits);
-                    new StreakManager(this).updateStreakOnHabitCompletion();
-                }
+            } else if (completedTask.getHabitId() != null) {
+                new HabitManager(this).completeIfLinkedTasksDone(completedTask.getHabitId());
             }
 
             String msg = completedTask.isRecurring()
                     ? "Task completed for today!"
                     : "Task completed: " + completedTask.getName();
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-            sendBroadcast(new Intent(FocusService.ACTION_TASK_FOCUS_UPDATE));
+            sendBroadcast(new Intent(FocusService.ACTION_TASK_FOCUS_UPDATE).setPackage(getPackageName()));
         }
     }
 
@@ -422,10 +392,7 @@ public class FocusMode extends AppCompatActivity {
                         ContextCompat.startForegroundService(this, serviceIntent);
                         wasLockedInSession = false; // Reset for fresh standalone session
                         // Clear any stale service pause — blocking must be active during focus
-                        PreferenceManager.getDefaultSharedPreferences(this).edit()
-                                .putBoolean("isServicePaused", false)
-                                .putLong("resumeTime", 0)
-                                .apply();
+                        PauseManager.resume(this);
                         circularSeekBar.setProgress(0f);
                         if (!isBound) {
                             bindService();
@@ -727,6 +694,9 @@ public class FocusMode extends AppCompatActivity {
         if (isOE) {
             // Open-ended: show elapsed-time label, hide everything else
             instructionText.setText("Time Elapsed");
+        } else if (PreferenceManager.getDefaultSharedPreferences(this).getBoolean(FocusService.PREF_IS_LOCKED_IN, false)
+                || getIntent().getBooleanExtra(FocusService.EXTRA_IS_LOCKED_IN, false)) {
+            instructionText.setText("Locked in until the timer ends");
         } else if (isLinked && linkedTopicNameExtra != null) {
             instructionText.setText("Focusing: " + linkedTopicNameExtra);
         } else {
@@ -1579,7 +1549,7 @@ public class FocusMode extends AppCompatActivity {
                     if (isBound && focusService != null) {
                         focusService.stopService();
                     }
-                    sendBroadcast(new Intent(FocusService.ACTION_TASK_FOCUS_UPDATE));
+                    sendBroadcast(new Intent(FocusService.ACTION_TASK_FOCUS_UPDATE).setPackage(getPackageName()));
                     finish();
                 });
     }
@@ -1622,7 +1592,7 @@ public class FocusMode extends AppCompatActivity {
                     Toast.makeText(this, "Extended by " + extendMins + " min", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", (dialog, which) -> {
-                    sendBroadcast(new Intent(FocusService.ACTION_TASK_FOCUS_UPDATE));
+                    sendBroadcast(new Intent(FocusService.ACTION_TASK_FOCUS_UPDATE).setPackage(getPackageName()));
                     finish();
                 })
                 .show();
@@ -1809,7 +1779,7 @@ public class FocusMode extends AppCompatActivity {
             chip.setChipStrokeColor(ColorStateList.valueOf(ContextCompat.getColor(this, R.color.glass_stroke)));
             chip.setChipStrokeWidth(Utils.dpToPx(1, this));
             chip.setChipCornerRadius(Utils.dpToPx(20, this));
-            chip.setChipBackgroundColorResource(R.color.white_10); // 10% white for glass effect
+            chip.setChipBackgroundColorResource(R.color.chip_background); // 10% white for glass effect
             chip.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
 
             if (topic.id == selectedTopicId) {
@@ -1826,7 +1796,7 @@ public class FocusMode extends AppCompatActivity {
                     chip.setTextColor(Color.WHITE);
                 } else if (selectedTopicId == topic.id) {
                     selectedTopicId = -1;
-                    chip.setChipBackgroundColorResource(R.color.white_10);
+                    chip.setChipBackgroundColorResource(R.color.chip_background);
                     chip.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
                 }
             });
@@ -1844,13 +1814,13 @@ public class FocusMode extends AppCompatActivity {
         newChip.setChipIcon(ContextCompat.getDrawable(this, R.drawable.ic_add));
         newChip.setChipIconTint(ColorStateList.valueOf(ContextCompat.getColor(this, R.color.brainColor)));
         newChip.setTextColor(ContextCompat.getColor(this, R.color.brainColor));
-        newChip.setChipBackgroundColorResource(R.color.white_10);
+        newChip.setChipBackgroundColorResource(R.color.chip_background);
         newChip.setChipStrokeColor(ColorStateList.valueOf(ContextCompat.getColor(this, R.color.brainColor)));
         newChip.setChipStrokeWidth(Utils.dpToPx(1, this));
         newChip.setChipCornerRadius(Utils.dpToPx(20, this));
         newChip.setOnClickListener(v -> showAddTopicDialog());
 
-        topicsChipGroup.addView(newChip);
+        topicsChipGroup.addView(newChip, 0); // First, so it is never cut off by the screen edge
     }
 
     private void showAddTopicDialog() {

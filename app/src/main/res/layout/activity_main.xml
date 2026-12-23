@@ -65,6 +65,7 @@
 
             <FrameLayout
                 android:id="@+id/nav_unlink"
+                android:contentDescription="Blocker"
                 android:layout_width="0dp"
                 android:layout_height="40dp"
                 android:layout_marginStart="20dp"
@@ -78,13 +79,14 @@
                     android:layout_width="22dp"
                     android:layout_height="22dp"
                     android:layout_gravity="center"
-                    android:src="@drawable/quit"
+                    android:src="@drawable/shield"
                     app:tint="@color/icon_unselected" />
 
             </FrameLayout>
 
             <FrameLayout
                 android:id="@+id/nav_task"
+                android:contentDescription="Tasks"
                 android:layout_width="0dp"
                 android:layout_height="40dp"
                 android:layout_marginEnd="10dp"
@@ -110,6 +112,7 @@
 
             <FrameLayout
                 android:id="@+id/nav_habits"
+                android:contentDescription="Habits"
                 android:layout_width="0dp"
                 android:layout_height="40dp"
                 android:layout_marginStart="10dp"
@@ -129,6 +132,7 @@
 
             <FrameLayout
                 android:id="@+id/nav_setting"
+                android:contentDescription="Settings"
                 android:layout_width="0dp"
                 android:layout_height="40dp"
                 android:layout_marginEnd="20dp"

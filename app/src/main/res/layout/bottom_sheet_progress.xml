@@ -31,27 +31,19 @@
             app:layout_constraintTop_toTopOf="parent">
 
             <TextView
+                style="@style/Text.MindMint.Overline"
                 android:id="@+id/dateDetails"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:alpha="0.5"
-                android:fontFamily="@font/poppins_semibold"
-                android:letterSpacing="0.1"
-                android:text="LOG YOUR PROGRESS"
-                android:textAllCaps="true"
-                android:textColor="?attr/text_tertiary"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:text="LOG YOUR PROGRESS" />
 
             <TextView
+                style="@style/Text.MindMint.SheetTitle"
                 android:id="@+id/habitName"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-light"
-                android:lineSpacingMultiplier="0.8"
                 android:text="Habit Name"
-                android:textColor="?attr/text_primary"
-                android:textSize="28sp"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/dateDetails" />
         </LinearLayout>

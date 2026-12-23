@@ -30,7 +30,7 @@
         android:alpha="0.5"
         android:fontFamily="sans-serif"
         android:gravity="center"
-        android:text="Total Scrolls"
+        android:text="Scrolls today"
         android:textColor="@color/white"
         android:textSize="14sp"
         android:textStyle="bold" />

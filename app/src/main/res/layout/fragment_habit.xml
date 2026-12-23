@@ -19,26 +19,19 @@
         app:layout_constraintTop_toTopOf="parent">
 
         <TextView
+            style="@style/Text.MindMint.Overline"
             android:id="@+id/dateDetails"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="15dp"
-            android:fontFamily="@font/poppins_semibold"
-            android:text="THURSDAY, NOV 28"
-            android:textAllCaps="true"
-            android:textColor="?attr/text_tertiary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:text="THURSDAY, NOV 28" />
 
         <TextView
+            style="@style/Text.MindMint.ScreenTitle"
             android:id="@+id/greetings"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-light"
-            android:lineSpacingMultiplier="0.8"
-            android:text="Daily Flow"
-            android:textColor="?attr/text_primary"
-            android:textSize="30sp"
+            android:text="Habits"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/welcomeTxt" />
 
@@ -207,15 +200,61 @@
         android:layout_marginEnd="15dp"
         android:layout_marginBottom="10dp"
         android:clipToPadding="false"
-        android:paddingBottom="20dp"
+        android:paddingBottom="100dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/searchCard"
         tools:listitem="@layout/item_habit" />
 
+    <LinearLayout
+        android:id="@+id/habitsEmptyState"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="40dp"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/searchCard">
+
+        <ImageView
+            android:layout_width="72dp"
+            android:layout_height="72dp"
+            android:alpha="0.6"
+            android:importantForAccessibility="no"
+            android:src="@drawable/flame"
+            app:tint="@color/textColor" />
+
+        <TextView
+            android:id="@+id/habitsEmptyTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="15dp"
+            android:fontFamily="@font/poppins_semibold"
+            android:gravity="center"
+            android:text="@string/habits_empty_title"
+            android:textColor="?attr/text_primary"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/habitsEmptyText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:fontFamily="@font/inter18regular"
+            android:gravity="center"
+            android:text="@string/habits_empty_text"
+            android:textColor="?attr/text_tertiary"
+            android:textSize="13sp" />
+
+    </LinearLayout>
+
     <com.google.android.material.floatingactionbutton.FloatingActionButton
         android:id="@+id/addHabitBtn"
+        android:contentDescription="@string/add_habits"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_margin="30dp"

@@ -7,13 +7,11 @@
     android:padding="24dp">
 
     <TextView
+        style="@style/Text.MindMint.SheetTitle"
         android:id="@+id/sheetTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:fontFamily="sans-serif-medium"
         android:text="Configure Schedule"
-        android:textColor="?attr/text_primary"
-        android:textSize="20sp"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 

@@ -30,15 +30,13 @@
             app:tint="?attr/tintGlobalColor" />
 
         <TextView
+            style="@style/Text.MindMint.ScreenTitle"
             android:id="@+id/toolbarTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="10dp"
             android:layout_marginEnd="16dp"
             android:text="Custom App Blocking"
-            android:textColor="?attr/tintGlobalColor"
-            android:textSize="22sp"
-            android:fontFamily="sans-serif-medium"
             app:layout_constraintBottom_toBottomOf="@+id/backBtn"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toEndOf="@+id/backBtn"

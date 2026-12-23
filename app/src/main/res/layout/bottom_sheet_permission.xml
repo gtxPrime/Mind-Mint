@@ -37,23 +37,20 @@
         </FrameLayout>
 
         <TextView
+            style="@style/Text.MindMint.SheetTitle"
             android:id="@+id/tvTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:fontFamily="sans-serif-light"
             android:gravity="center"
             android:text="Permission Title"
-            android:textColor="?attr/text_primary"
-            android:textSize="24sp"
-            android:textStyle="bold"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/iconHolder" />
 
         <TextView
             android:id="@+id/tvDesc"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:layout_marginStart="20dp"
@@ -144,7 +141,7 @@
                 android:id="@+id/tvTrustDesc"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="We do not collect personal data."
+                android:text="What you do in other apps stays on this phone."
                 android:textColor="#CCFF6B6B"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -160,29 +157,22 @@
         app:layout_constraintTop_toBottomOf="@id/trustBadge">
 
         <androidx.appcompat.widget.AppCompatButton
+            style="@style/Button.MindMint.Secondary"
             android:id="@+id/btnCancel"
             android:layout_width="0dp"
-            android:layout_height="56dp"
+            android:layout_height="52dp"
             android:layout_marginEnd="8dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_surface_glass"
-            android:backgroundTint="?attr/surface_nested"
-            android:text="Not Now"
-            android:textAllCaps="false"
-            android:textColor="?attr/text_secondary"
-            android:textStyle="bold" />
+            android:text="Not Now" />
 
         <androidx.appcompat.widget.AppCompatButton
+            style="@style/Button.MindMint.Primary"
             android:id="@+id/btnProceed"
             android:layout_width="0dp"
-            android:layout_height="56dp"
+            android:layout_height="52dp"
             android:layout_marginStart="8dp"
             android:layout_weight="2"
-            android:background="@drawable/bg_brand_gradient"
-            android:text="Proceed to Settings"
-            android:textAllCaps="false"
-            android:textColor="@color/text_primary"
-            android:textStyle="bold" />
+            android:text="Proceed to Settings" />
 
     </LinearLayout>
 

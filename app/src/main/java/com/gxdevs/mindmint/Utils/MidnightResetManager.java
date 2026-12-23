@@ -12,6 +12,7 @@ import com.gxdevs.mindmint.db.MindMintRoomDatabase;
 import com.gxdevs.mindmint.db.dao.DailyStatsDao;
 import com.gxdevs.mindmint.db.entities.DailyStatsEntity;
 
+import java.util.TimeZone;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -20,23 +21,33 @@ public class MidnightResetManager {
     private static final String TAG = "MidnightResetManager";
     private static final String KEY_LAST_RESET_DATE = "last_midnight_reset_date";
 
-    public static void checkAndPerformReset(Context context) {
-        if (shouldReset(context)) {
-            Log.d(TAG, "New day detected. Performing midnight reset.");
-            performReset(context);
-        } else {
-            Log.d(TAG, "Already reset for today.");
-        }
-    }
+    /** The day is counted in this time zone until it ends, so changing the zone can't end it early. */
+    private static final String KEY_RESET_ZONE = "last_midnight_reset_zone";
 
-    private static boolean shouldReset(Context context) {
+    /**
+     * Starts a new day when the date has really changed. A day only ever ends going forwards, and
+     * only by the {@link TrustedClock}: moving the phone's date can't wipe today's usage.
+     */
+    public static synchronized void checkAndPerformReset(Context context) {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        String lastResetDate = prefs.getString(KEY_LAST_RESET_DATE, "");
-        String todayDate = DateUtils.getTodayDateString();
-        return !todayDate.equals(lastResetDate);
+        long now = TrustedClock.wallTime(context);
+        TimeZone zone = TimeZone.getDefault();
+        String today = DateUtils.format(now, zone);
+        String last = prefs.getString(KEY_LAST_RESET_DATE, "");
+        TimeZone lastZone = TimeZone.getTimeZone(prefs.getString(KEY_RESET_ZONE, zone.getID()));
+
+        boolean firstRun = last.isEmpty();
+        boolean newDay = today.compareTo(last) > 0 && DateUtils.format(now, lastZone).compareTo(last) > 0;
+        // The date was once set too far ahead. Without this no day would ever end until then.
+        boolean lastIsInFuture = last.compareTo(DateUtils.format(now + 24 * 60 * 60 * 1000L, zone)) > 0;
+        if (!firstRun && !newDay && !lastIsInFuture) return;
+
+        if (newDay && !firstRun) performReset(context, last);
+        prefs.edit().putString(KEY_LAST_RESET_DATE, today).putString(KEY_RESET_ZONE, zone.getID()).apply();
     }
 
-    public static void performReset(Context context) {
+    /** @param day the day (yyyy-MM-dd) that the usage collected so far belongs to */
+    private static void performReset(Context context, String day) {
         Log.d(TAG, "Starting performReset...");
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context);
         MindMintRoomDatabase db = MindMintRoomDatabase.getInstance(context);
@@ -57,31 +68,30 @@ public class MidnightResetManager {
             }
         }
 
-        // Save to DailyStats for Yesterday
-        String yesterday = DateUtils.getYesterdayDateString();
+        // The phone may have been off since, so this isn't always yesterday
         try {
             DailyStatsDao dailyStatsDao = db.dailyStatsDao();
-            DailyStatsEntity stats = dailyStatsDao.getByDate(yesterday);
+            DailyStatsEntity stats = dailyStatsDao.getByDate(day);
 
             if (stats == null) {
                 stats = new DailyStatsEntity();
-                stats.date = yesterday;
+                stats.date = day;
             }
 
-            stats.total_screen_time_seconds = totalScreenTimeSec;
-            stats.total_scrolls = totalScrolls;
+            stats.total_screen_time_seconds = Math.max(stats.total_screen_time_seconds, totalScreenTimeSec);
+            stats.total_scrolls = Math.max(stats.total_scrolls, totalScrolls);
 
-            long yesterdayStart = DateUtils.getStartOfDayMs(yesterday);
-            long yesterdayEnd = DateUtils.getEndOfDayMs(yesterday);
+            long dayStart = DateUtils.getStartOfDayMs(day);
+            long dayEnd = DateUtils.getEndOfDayMs(day);
 
-            int tasksCompleted = db.taskDao().getCompletedCountForDate(yesterdayStart, yesterdayEnd);
-            int habitsCompleted = db.habitCompletionDao().getUniqueHabitsCompletedForDate(yesterdayStart, yesterdayEnd);
+            int tasksCompleted = db.taskDao().getCompletedCountForDate(dayStart, dayEnd);
+            int habitsCompleted = db.habitCompletionDao().getUniqueHabitsCompletedForDate(dayStart, dayEnd);
 
             stats.tasks_completed = tasksCompleted;
             stats.habits_completed = habitsCompleted;
 
             dailyStatsDao.insertOrReplace(stats);
-            Log.d(TAG, "Saved Yesterday's stats: ScreenTime=" + totalScreenTimeSec + "s, Scrolls=" + totalScrolls);
+            Log.d(TAG, "Saved stats for " + day + ": ScreenTime=" + totalScreenTimeSec + "s, Scrolls=" + totalScrolls);
 
         } catch (Exception e) {
             Log.e(TAG, "Error saving daily stats", e);
@@ -133,8 +143,6 @@ public class MidnightResetManager {
         Intent internalRefreshIntent = new Intent(AppUsageAccessibilityService.ACTION_REFRESH_DAILY_STATE_INTERNAL);
         internalRefreshIntent.setPackage(context.getPackageName());
         context.sendBroadcast(internalRefreshIntent);
-
-        sharedPreferences.edit().putString(KEY_LAST_RESET_DATE, DateUtils.getTodayDateString()).apply();
 
         Log.d(TAG, "Midnight reset completed successfully.");
     }

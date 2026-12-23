@@ -29,6 +29,7 @@ import com.bumptech.glide.Glide;
 import com.google.android.material.button.MaterialButton;
 import com.gxdevs.mindmint.R;
 import com.gxdevs.mindmint.Utils.BlockedSitesManager;
+import com.gxdevs.mindmint.Utils.SettingsLockManager;
 import com.gxdevs.mindmint.Utils.Utils;
 
 import java.net.URI;
@@ -69,7 +70,6 @@ public class SiteBlockerActivity extends AppCompatActivity {
 
         hideHandler = new Handler(Looper.getMainLooper());
 
-        BlockedSitesManager.ensureSetsExist(this);
         BlockedSitesManager.seedDefaultsIfFirstTimeAndEmpty(this);
 
         list.setLayoutManager(new LinearLayoutManager(this));
@@ -299,10 +299,12 @@ public class SiteBlockerActivity extends AppCompatActivity {
             return items.size();
         }
 
-        void removeAt(int pos) {
-            if (pos < 0 || pos >= items.size()) return;
-            String val = items.remove(pos);
-            BlockedSitesManager.remove(SiteBlockerActivity.this, val);
+        void remove(String value) {
+            // Look it up now: the list may have changed while the user was authenticating.
+            int pos = items.indexOf(value);
+            if (pos < 0) return;
+            items.remove(pos);
+            BlockedSitesManager.remove(SiteBlockerActivity.this, value);
             notifyItemRemoved(pos);
         }
     }
@@ -346,11 +348,18 @@ public class SiteBlockerActivity extends AppCompatActivity {
             }
 
             action.setOnClickListener(v -> {
-                int pos = getBindingAdapterPosition();
-                if (pos != RecyclerView.NO_POSITION) {
-                    adapter.removeAt(pos);
-                    Toast.makeText(SiteBlockerActivity.this, "Unblocked", Toast.LENGTH_SHORT).show();
-                }
+                new SettingsLockManager(SiteBlockerActivity.this).authorizeWeakening(SiteBlockerActivity.this,
+                        "Unblock " + value, new SettingsLockManager.AuthCallback() {
+                            @Override
+                            public void onSuccess() {
+                                adapter.remove(value);
+                                Toast.makeText(SiteBlockerActivity.this, "Unblocked", Toast.LENGTH_SHORT).show();
+                            }
+
+                            @Override
+                            public void onFailure(@Nullable String reason) {
+                            }
+                        });
             });
         }
     }

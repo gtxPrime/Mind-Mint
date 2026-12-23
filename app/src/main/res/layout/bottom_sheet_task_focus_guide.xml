@@ -31,25 +31,17 @@
             app:layout_constraintTop_toTopOf="parent">
 
             <TextView
+                style="@style/Text.MindMint.Overline"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:alpha="0.5"
-                android:fontFamily="@font/poppins_semibold"
-                android:letterSpacing="0.1"
-                android:text="How It Works"
-                android:textAllCaps="true"
-                android:textColor="?attr/text_tertiary"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:text="How It Works" />
 
             <TextView
+                style="@style/Text.MindMint.SheetTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-light"
-                android:lineSpacingMultiplier="0.8"
-                android:text="Task Focus"
-                android:textColor="?attr/text_primary"
-                android:textSize="35sp" />
+                android:text="Task Focus" />
         </LinearLayout>
 
         <ImageView

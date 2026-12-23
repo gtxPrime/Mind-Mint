@@ -9,7 +9,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.service.notification.StatusBarNotification;
-import android.widget.Toast;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -31,14 +30,17 @@ public class WarningUtils {
                 }
             }
         } catch (Exception exception) {
-            Toast.makeText(context, "IDK what happened", Toast.LENGTH_SHORT).show();
+            android.util.Log.w("WarningUtils", "Couldn't read notifications", exception);
         }
         return false;
     }
 
     public static void showPermissionWarning(Context context) {
-        boolean isAlive = isKeepAlive(context);
-        if (!isAlive) return;
+        if (!isKeepAlive(context)) return;
+        showProtectionOff(context);
+    }
+
+    public static void showProtectionOff(Context context) {
         if (isWarningVisible(context)) return;
 
         createChannel(context);
@@ -51,7 +53,7 @@ public class WarningUtils {
         NotificationCompat.Builder n = new NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_report)
                 .setContentTitle("Enable MindMint Accessibility")
-                .setContentText("Permission disabled • Tap to enable")
+                .setContentText("Blocking is off. Tap to turn it back on.")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setOngoing(true)
                 .addAction(R.drawable.settings, "Fix now", pi)

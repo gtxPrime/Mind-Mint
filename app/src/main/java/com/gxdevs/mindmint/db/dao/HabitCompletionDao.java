@@ -14,7 +14,8 @@ import java.util.List;
 
 @Dao
 public interface HabitCompletionDao {
-    @Query("SELECT * FROM habit_completions WHERE habit_id = :habitId ORDER BY completion_date_ms DESC")
+    /** Completed days only, without partial progress. */
+    @Query("SELECT * FROM habit_completions WHERE habit_id = :habitId AND is_completed = 1 ORDER BY completion_date_ms DESC")
     List<HabitCompletionEntity> getByHabitId(String habitId);
 
     @Query("SELECT * FROM habit_completions WHERE habit_id = :habitId AND completion_date_ms >= :startDate AND completion_date_ms <= :endDate ORDER BY completion_date_ms DESC")

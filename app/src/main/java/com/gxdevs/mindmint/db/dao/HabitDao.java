@@ -30,7 +30,7 @@ public interface HabitDao {
     @Query("DELETE FROM habits WHERE id = :habitId")
     void deleteById(String habitId);
 
-    @Query("SELECT COUNT(*) FROM habits WHERE frequency_goal = 'DAILY' AND created_at_ms <= :dateMs")
+    @Query("SELECT COUNT(*) FROM habits WHERE (frequency_goal IS NULL OR frequency_goal = 'DAILY') AND created_at_ms <= :dateMs")
     int getCountActiveHabitsBeforeDate(long dateMs);
 
     @Query("DELETE FROM habits")
@@ -92,6 +92,6 @@ public interface HabitDao {
     /**
      * Reset progress for daily habits that haven't been updated today
      */
-    @Query("UPDATE habits SET current_progress = 0 WHERE frequency_goal = 'DAILY' AND last_progress_date_ms < :todayStartMs")
+    @Query("UPDATE habits SET current_progress = 0 WHERE (frequency_goal IS NULL OR frequency_goal = 'DAILY') AND last_progress_date_ms < :todayStartMs")
     void resetDailyHabitProgress(long todayStartMs);
 }

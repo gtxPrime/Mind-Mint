@@ -29,27 +29,19 @@
             app:layout_constraintTop_toTopOf="parent">
 
             <TextView
+                style="@style/Text.MindMint.Overline"
                 android:id="@+id/dateDetails"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:alpha="0.5"
-                android:fontFamily="@font/poppins_semibold"
-                android:letterSpacing="0.1"
-                android:text="Focus Preference"
-                android:textAllCaps="true"
-                android:textColor="?attr/text_tertiary"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:text="Focus Preference" />
 
             <TextView
+                style="@style/Text.MindMint.SheetTitle"
                 android:id="@+id/settingsTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-light"
-                android:lineSpacingMultiplier="0.8"
-                android:text="Focus Settings"
-                android:textColor="?attr/text_primary"
-                android:textSize="35sp" />
+                android:text="Focus Settings" />
         </LinearLayout>
 
         <ImageView
@@ -113,8 +105,8 @@
                     app:layout_constraintBottom_toBottomOf="@+id/themeLogo"
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintTop_toTopOf="@+id/themeLogo"
-                    app:thumbTint="?attr/switchThumb"
-                    app:trackTint="?attr/switchTrack" />
+                    app:thumbTint="@color/switch_thumb"
+                    app:trackTint="@color/switch_track" />
 
             </androidx.constraintlayout.widget.ConstraintLayout>
 
@@ -169,8 +161,8 @@
                     app:layout_constraintBottom_toBottomOf="@+id/pomoLogo"
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintTop_toTopOf="@+id/pomoLogo"
-                    app:thumbTint="?attr/switchThumb"
-                    app:trackTint="?attr/switchTrack" />
+                    app:thumbTint="@color/switch_thumb"
+                    app:trackTint="@color/switch_track" />
 
                 <androidx.constraintlayout.widget.ConstraintLayout
                     android:id="@+id/pomodoroSettings"
@@ -271,8 +263,8 @@
                     app:layout_constraintBottom_toBottomOf="@+id/breakLogo"
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintTop_toTopOf="@+id/breakLogo"
-                    app:thumbTint="?attr/switchThumb"
-                    app:trackTint="?attr/switchTrack" />
+                    app:thumbTint="@color/switch_thumb"
+                    app:trackTint="@color/switch_track" />
 
                 <androidx.constraintlayout.widget.ConstraintLayout
                     android:id="@+id/breakSettings"
@@ -479,8 +471,8 @@
                     app:layout_constraintBottom_toBottomOf="@+id/alwaysLockInLogo"
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintTop_toTopOf="@+id/alwaysLockInLogo"
-                    app:thumbTint="?attr/switchThumb"
-                    app:trackTint="?attr/switchTrack" />
+                    app:thumbTint="@color/switch_thumb"
+                    app:trackTint="@color/switch_track" />
 
             </androidx.constraintlayout.widget.ConstraintLayout>
 

@@ -18,7 +18,7 @@
     <string name="heading3">Your privacy is most important</string>
     <string name="desc1">Endless scrolling on reels and shorts can drain your time and focus. Our app helps you break free from the cycle.</string>
     <string name="desc2">Set limits, get reminders, and take back your day. We\'ll help you spend your time more wisely.</string>
-    <string name="desc3">We don\'t collect any sensitive data and keep all your scrolling data on your device and never share it with anyone. Your privacy is our priority.</string>
+    <string name="desc3">Your scrolling and app usage data stays on this phone. Mind Mint only sends anonymous usage statistics and crash reports about itself.</string>
     <string name="accessibility_more_info">
     Mind Mint uses the Accessibility permission only to support Focus Mode and app usage tracking features.\n\n
     1. Detecting App Screen – to know which app is currently in use so we can block selected apps when you try to open them.\n
@@ -27,17 +27,17 @@
     🔒 Privacy Assurance:\n
     • We do not record or collect what you type or view inside apps.\n
     • No personal or sensitive information (like passwords, messages, or payment data) is stored, collected or shared.\n
-    • You can use our app offline completely as none data is collected everything stays on your device.\n
+    • The app works offline. Mind Mint itself sends anonymous usage statistics and crash reports, which never include what you do in other apps.\n
     • The permission is used only on your device, to help you stay focused.
 </string>
     <string name="ass_permission">Accessibility Permission Required</string>
     <string name="batter_permission">Disable Battery Optimisation</string>
     <string name="why_battery">Disable battery optimisation to keep Clean Mind running in the background.</string>
-    <string name="why_accessibility">MindMint needs Accessibility permission to work. We use it only to detect which app screen is open, count your scrolls, and block selected apps. We do not collect or share your personal data.</string>
+    <string name="why_accessibility">MindMint needs Accessibility permission to work. We use it only to detect which app screen is open, count your scrolls, and block selected apps. What it sees stays on this phone.</string>
     <string name="click_on_proceed">1. Click on Proceed</string>
     <string name="select_installed_apps">2. Select Installed Apps</string>
     <string name="enableApp">3. Select Mind Mint</string>
-    <string name="data_note">Mind Mint is 100% safe. We do NOT collect any of your personal data.</string>
+    <string name="data_note">What you do in other apps stays on this phone. Mind Mint only sends anonymous usage statistics and crash reports about itself.</string>
     <string name="proceed">Proceed</string>
     <string name="not_now">Not now</string>
     <string name="step2allow">2. Click on Allow</string>
@@ -134,7 +134,7 @@
     <string name="batter_notice">If app stops working in the background, try turning off battery optimization</string>
     <string name="set_reminder_time">Set Reminder Time</string>
     <string name="set_block_time">Set Block Time</string>
-    <string name="accurate">To make sure that you\'re notified at the right time, grant Tasks permission.</string>
+    <string name="accurate">Reminders and focus sessions then end exactly on time.</string>
     <string name="ok">Ok</string>
     <string name="cancel">Cancel</string>
     <string name="repeats">Repeats</string>
@@ -152,7 +152,7 @@
     <string name="home">Home</string>
     <string name="habits">Habits</string>
     <string name="hello_blank_fragment">Hello blank fragment</string>
-    <string name="add_habits">Add habits</string>
+    <string name="add_habits">Add habit</string>
     <string name="completed">Completed</string>
     <string name="task_icon">Task icon</string>
 
@@ -184,17 +184,23 @@
     
     <string name="onboarding_heading1">Master your focus</string>
     <string name="onboarding_desc1">Stop doomscrolling. Start doing. Let your mind enter a state of deep flow.</string>
-    <string name="onboarding_heading2">Build Atomic Rituals</string>
+    <string name="onboarding_heading2">Build Small Habits</string>
     <string name="onboarding_desc2">Small habits, big changes. Stack your wins one by one.</string>
     <string name="onboarding_heading3">Protect your Attention</string>
     <string name="onboarding_desc3">Block distractions instantly. Take back control from the algorithm!</string>
     <string name="onboarding_heading4">Visualize Progress</string>
     <string name="onboarding_desc4">Watch yourself grow. Track streaks, mood and focus trends.</string>
-    <string name="onboarding_heading5">Private \u0026 Offline</string>
-    <string name="onboarding_desc5">Your data stays on your device. No cloud uploads, no tracking 100% secure.</string>
+    <string name="onboarding_heading5">Private by Design</string>
+    <string name="onboarding_desc5">What you do in other apps stays on this phone. Mind Mint only sends anonymous usage statistics and crash reports about itself.</string>
     <string name="skip">Skip</string>
 
     <!-- Device Admin -->
     <string name="device_admin_description">Mind Mint uses Device Administrator permission to prevent the app from being force-stopped or uninstalled while active, ensuring your focus protection stays in place.</string>
 
+    <string name="habits_empty_title">No habits yet</string>
+    <string name="habits_empty_text">Tap + to add one small thing you want to do every day.</string>
+    <string name="habits_no_match_title">No matching habits</string>
+    <string name="habits_no_match_text">Try a different word.</string>
+    <string name="upcoming_tasks">Upcoming tasks</string>
+    <string name="home_no_tasks">Nothing planned. Tap here to add a task.</string>
 </resources>

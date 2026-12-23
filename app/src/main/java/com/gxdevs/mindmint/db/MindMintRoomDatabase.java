@@ -29,7 +29,6 @@ import com.gxdevs.mindmint.db.entities.HabitCompletionEntity;
 import com.gxdevs.mindmint.db.entities.HabitEntity;
 import com.gxdevs.mindmint.db.entities.TaskEntity;
 import com.gxdevs.mindmint.db.entities.BlockedAppEntity;
-import java.util.concurrent.Executors;
 
 @Database(entities = {
         TaskEntity.class,
@@ -276,17 +275,13 @@ public abstract class MindMintRoomDatabase extends RoomDatabase {
                                 @Override
                                 public void onCreate(@NonNull SupportSQLiteDatabase db) {
                                     super.onCreate(db);
-                                    // Pre-populate for clean installs
-                                    Executors.newSingleThreadExecutor().execute(() -> {
-                                        if (INSTANCE != null) {
-                                            INSTANCE.focusTopicDao().insert(new FocusTopicEntity("Work"));
-                                            INSTANCE.focusTopicDao().insert(new FocusTopicEntity("Coding"));
-                                            INSTANCE.focusTopicDao().insert(new FocusTopicEntity("Studying"));
-                                        }
-                                    });
+                                    for (String topic : new String[]{"Work", "Coding", "Studying"}) {
+                                        db.execSQL("INSERT INTO focus_topics (name) VALUES (?)", new Object[]{topic});
+                                    }
                                 }
                             })
-                            .fallbackToDestructiveMigration() // Only if migration fails
+                            // Only versions that never had a migration. Anything newer must not lose the user's data.
+                            .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4, 5, 6)
                             .allowMainThreadQueries()
                             .build();
                 }

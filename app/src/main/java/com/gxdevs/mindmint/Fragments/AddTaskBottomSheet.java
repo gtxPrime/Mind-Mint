@@ -501,7 +501,7 @@ public class AddTaskBottomSheet extends BottomSheetDialogFragment {
     }
 
     private void setDefaultValues() {
-        sheetTitle.setText("Add Task");
+        sheetTitle.setText("New Task");
         saveButton.setText("Save");
 
         // Set default priority to Medium (already set in XML)

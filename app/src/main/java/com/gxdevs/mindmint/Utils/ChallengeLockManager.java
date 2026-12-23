@@ -2,13 +2,14 @@ package com.gxdevs.mindmint.Utils;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.os.SystemClock;
+
 import androidx.annotation.NonNull;
 import androidx.preference.PreferenceManager;
 
-public class ChallengeLockManager {
+import java.util.Calendar;
 
-    private static final String PREFS_NAME = "AppData";
+/** Timed locks. Every duration is measured with {@link TrustedClock}, never with the phone's own clock. */
+public class ChallengeLockManager {
 
     // Keys
     public static final String PREF_SETTINGS_LOCK_TYPE = "pref_settings_lock_type";
@@ -16,83 +17,60 @@ public class ChallengeLockManager {
     public static final String PREF_BLOCKER_BYPASS_DURATION_MIN = "pref_blocker_bypass_duration_minutes";
     public static final String PREF_BLOCKER_INTENSITY = "pref_blocker_intensity";
     public static final String PREF_BLOCKER_TRIGGER_TYPE = "pref_blocker_trigger_type";
-    
-    // Cooldown and lockout keys
-    public static final String PREF_MAX_SEEN_TIMESTAMP = "pref_max_seen_timestamp";
-    public static final String PREF_PIN_RESET_COOLDOWN_START_MILLIS = "pref_pin_reset_cooldown_start_millis";
-    public static final String PREF_PIN_RESET_COOLDOWN_START_ELAPSED = "pref_pin_reset_cooldown_start_elapsed";
-    
-    public static final String PREF_SETTINGS_ONEDAY_LOCK_START_MILLIS = "pref_settings_oneday_lock_start_millis";
-    public static final String PREF_SETTINGS_ONEDAY_LOCK_START_ELAPSED = "pref_settings_oneday_lock_start_elapsed";
-    
-    public static final String PREF_BLOCKER_ONEDAY_LOCK_START_MILLIS_PREFIX = "pref_blocker_oneday_lock_start_millis_";
-    public static final String PREF_BLOCKER_ONEDAY_LOCK_START_ELAPSED_PREFIX = "pref_blocker_oneday_lock_start_elapsed_";
 
-    public static final String PREF_BLOCKER_10MIN_WINDOW_DATE_PREFIX = "pref_blocker_10min_window_date_";
-    private static final String PREF_10MIN_WINDOW_GRANT_ELAPSED_PREFIX = "pref_10min_window_grant_elapsed_";
+    // Start times. "_millis" is the wall clock (for display and old installs), "_trusted" is what counts.
+    private static final String MILLIS = "_millis";
+    private static final String TRUSTED = "_trusted";
+    private static final String PIN_RESET_START = "pref_pin_reset_cooldown_start";
+    private static final String SETTINGS_ONEDAY_START = "pref_settings_oneday_lock_start";
+    private static final String PERMANENT_RELEASE_START = "pref_pending_weaken_start";
+    private static final String BLOCKER_ONEDAY_MILLIS_PREFIX = "pref_blocker_oneday_lock_start_millis_";
+    private static final String BLOCKER_ONEDAY_TRUSTED_PREFIX = "pref_blocker_oneday_lock_start_trusted_";
+    private static final String WINDOW_GRANT_PREFIX = "pref_10min_window_grant_trusted_";
+
+    private static final long DAY_MS = 24 * 60 * 60 * 1000L;
 
     private final SharedPreferences prefs;
-    private final SharedPreferences appDataPrefs;
     private final Context context;
 
     public ChallengeLockManager(@NonNull Context context) {
-        this.context = context.getApplicationContext();
+        Context app = context.getApplicationContext();
+        this.context = app != null ? app : context;
         this.prefs = PreferenceManager.getDefaultSharedPreferences(this.context);
-        this.appDataPrefs = this.context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    // --- Time & Anti-Tampering ---
+    // --- Timing ---
 
-    /**
-     * Checks if the device clock has been tampered with (rewound or advanced forward).
-     * @param savedWallTime The wall clock time saved when the lock was activated.
-     * @param savedElapsedRealtime The elapsed realtime saved when the lock was activated.
-     * @return true if tampering is detected.
-     */
-    public boolean isClockTampered(long savedWallTime, long savedElapsedRealtime) {
-        long currentWallTime = System.currentTimeMillis();
-        long currentElapsedRealtime = SystemClock.elapsedRealtime();
-
-        // 1. Max Seen Timestamp Check (Detect rewinds)
-        long maxSeen = prefs.getLong(PREF_MAX_SEEN_TIMESTAMP, 0L);
-        if (currentWallTime < maxSeen) {
-            return true; // Clock was wound back
-        }
-        
-        // Update max seen time
-        prefs.edit().putLong(PREF_MAX_SEEN_TIMESTAMP, currentWallTime).apply();
-
-        if (savedWallTime <= 0 || savedElapsedRealtime <= 0) {
-            return false;
-        }
-
-        // 2. Boot Drift / Forward Tamper Check
-        // If current wall time minus saved wall time is significantly larger than
-        // the elapsed realtime since activation, they moved the clock forward.
-        long wallDelta = currentWallTime - savedWallTime;
-        long elapsedDelta = currentElapsedRealtime - savedElapsedRealtime;
-
-        // Allow up to 1 minute of drift / sleep cycles
-        long threshold = 60 * 1000L; 
-        
-        if (elapsedDelta >= 0) {
-            if (wallDelta > elapsedDelta + threshold) {
-                return true; // Clock was wound forward
-            }
-            if (wallDelta < -threshold) {
-                return true; // Clock was wound back
-            }
-        }
-        
-        return false;
+    private void start(String millisKey, String trustedKey) {
+        prefs.edit()
+                .putLong(millisKey, TrustedClock.wallTime(context))
+                .putLong(trustedKey, TrustedClock.now(context))
+                .apply();
     }
 
-    public void updateMaxSeenTime() {
-        long currentWallTime = System.currentTimeMillis();
-        long maxSeen = prefs.getLong(PREF_MAX_SEEN_TIMESTAMP, 0L);
-        if (currentWallTime > maxSeen) {
-            prefs.edit().putLong(PREF_MAX_SEEN_TIMESTAMP, currentWallTime).apply();
+    /** Milliseconds since {@link #start}, or -1 when it was never started. */
+    private long elapsedSince(String millisKey, String trustedKey) {
+        long startWall = prefs.getLong(millisKey, 0L);
+        if (startWall <= 0) return -1;
+        long now = TrustedClock.now(context);
+        if (!prefs.contains(trustedKey)) {
+            // Started by an app version that only stored the wall clock.
+            long passed = Math.max(0, Math.min(DAY_MS, TrustedClock.wallTime(context) - startWall));
+            prefs.edit().putLong(trustedKey, now - passed).apply();
+            return passed;
         }
+        long passed = now - prefs.getLong(trustedKey, 0L);
+        if (passed < 0) {
+            // The clock's history was lost, for example when moving to a new phone. Count from now.
+            prefs.edit().putLong(trustedKey, now).apply();
+            return 0;
+        }
+        return passed;
+    }
+
+    private long remaining(String millisKey, String trustedKey, long durationMs) {
+        long passed = elapsedSince(millisKey, trustedKey);
+        return passed < 0 ? 0 : Math.max(0, durationMs - passed);
     }
 
     // --- Blocker Bypass Duration ---
@@ -108,178 +86,113 @@ public class ChallengeLockManager {
     // --- PIN Reset Cooldown ---
 
     public void startPinResetCooldown() {
-        updateMaxSeenTime();
-        prefs.edit()
-                .putLong(PREF_PIN_RESET_COOLDOWN_START_MILLIS, System.currentTimeMillis())
-                .putLong(PREF_PIN_RESET_COOLDOWN_START_ELAPSED, SystemClock.elapsedRealtime())
-                .apply();
+        start(PIN_RESET_START + MILLIS, PIN_RESET_START + TRUSTED);
     }
 
     public boolean isPinResetCooldownActive() {
-        long startWall = prefs.getLong(PREF_PIN_RESET_COOLDOWN_START_MILLIS, 0L);
-        long startElapsed = prefs.getLong(PREF_PIN_RESET_COOLDOWN_START_ELAPSED, 0L);
-        
-        if (startWall <= 0) return false;
+        return getPinResetRemainingMs() > 0;
+    }
 
-        // Check tampering
-        if (isClockTampered(startWall, startElapsed)) {
-            return true; // Tampered = keep cooldown active to prevent bypass
-        }
-
-        long elapsedMs = System.currentTimeMillis() - startWall;
-        long targetMs = 24 * 60 * 60 * 1000L; // 24 hours
-        
-        return elapsedMs < targetMs;
+    /** The 24-hour wait was started and is over, so the PIN may be reset. */
+    public boolean isPinResetAllowed() {
+        return elapsedSince(PIN_RESET_START + MILLIS, PIN_RESET_START + TRUSTED) >= DAY_MS;
     }
 
     public long getPinResetRemainingMs() {
-        long startWall = prefs.getLong(PREF_PIN_RESET_COOLDOWN_START_MILLIS, 0L);
-        if (startWall <= 0) return 0;
-        
-        long elapsedMs = System.currentTimeMillis() - startWall;
-        long targetMs = 24 * 60 * 60 * 1000L;
-        
-        return Math.max(0, targetMs - elapsedMs);
+        return remaining(PIN_RESET_START + MILLIS, PIN_RESET_START + TRUSTED, DAY_MS);
     }
 
     public void clearPinResetCooldown() {
-        prefs.edit()
-                .remove(PREF_PIN_RESET_COOLDOWN_START_MILLIS)
-                .remove(PREF_PIN_RESET_COOLDOWN_START_ELAPSED)
-                .apply();
+        clear(PIN_RESET_START);
+    }
+
+    private void clear(String key) {
+        prefs.edit().remove(key + MILLIS).remove(key + TRUSTED).remove(key + "_elapsed").apply();
     }
 
     // --- 1-Day Lock Settings ---
 
     public void startSettingsOneDayLock() {
-        updateMaxSeenTime();
-        prefs.edit()
-                .putLong(PREF_SETTINGS_ONEDAY_LOCK_START_MILLIS, System.currentTimeMillis())
-                .putLong(PREF_SETTINGS_ONEDAY_LOCK_START_ELAPSED, SystemClock.elapsedRealtime())
-                .apply();
+        start(SETTINGS_ONEDAY_START + MILLIS, SETTINGS_ONEDAY_START + TRUSTED);
     }
 
     public boolean isSettingsOneDayLockActive() {
-        long startWall = prefs.getLong(PREF_SETTINGS_ONEDAY_LOCK_START_MILLIS, 0L);
-        long startElapsed = prefs.getLong(PREF_SETTINGS_ONEDAY_LOCK_START_ELAPSED, 0L);
-        
-        if (startWall <= 0) return false;
-
-        // Check tampering
-        if (isClockTampered(startWall, startElapsed)) {
-            return true; // Lock active if tampered
-        }
-
-        long elapsedMs = System.currentTimeMillis() - startWall;
-        long targetMs = 24 * 60 * 60 * 1000L;
-        
-        return elapsedMs < targetMs;
+        return getSettingsOneDayLockRemainingMs() > 0;
     }
 
     public long getSettingsOneDayLockRemainingMs() {
-        long startWall = prefs.getLong(PREF_SETTINGS_ONEDAY_LOCK_START_MILLIS, 0L);
-        if (startWall <= 0) return 0;
-        
-        long elapsedMs = System.currentTimeMillis() - startWall;
-        long targetMs = 24 * 60 * 60 * 1000L;
-        
-        return Math.max(0, targetMs - elapsedMs);
+        return remaining(SETTINGS_ONEDAY_START + MILLIS, SETTINGS_ONEDAY_START + TRUSTED, DAY_MS);
+    }
+
+    // --- Leaving Permanent mode: takes a day, then stays open for a day ---
+
+    public void startPermanentRelease() {
+        start(PERMANENT_RELEASE_START + MILLIS, PERMANENT_RELEASE_START + TRUSTED);
+    }
+
+    public boolean isPermanentReleasePending() {
+        return getPermanentReleaseRemainingMs() > 0;
+    }
+
+    public long getPermanentReleaseRemainingMs() {
+        return remaining(PERMANENT_RELEASE_START + MILLIS, PERMANENT_RELEASE_START + TRUSTED, DAY_MS);
+    }
+
+    public boolean isPermanentReleaseReady() {
+        long passed = elapsedSince(PERMANENT_RELEASE_START + MILLIS, PERMANENT_RELEASE_START + TRUSTED);
+        return passed >= DAY_MS && passed < 2 * DAY_MS;
+    }
+
+    public void clearPermanentRelease() {
+        clear(PERMANENT_RELEASE_START);
     }
 
     // --- 1-Day Lock Blocker ---
 
     public void startBlockerOneDayLock(String packageName) {
-        updateMaxSeenTime();
-        prefs.edit()
-                .putLong(PREF_BLOCKER_ONEDAY_LOCK_START_MILLIS_PREFIX + packageName, System.currentTimeMillis())
-                .putLong(PREF_BLOCKER_ONEDAY_LOCK_START_ELAPSED_PREFIX + packageName, SystemClock.elapsedRealtime())
-                .apply();
+        start(BLOCKER_ONEDAY_MILLIS_PREFIX + packageName, BLOCKER_ONEDAY_TRUSTED_PREFIX + packageName);
     }
 
     public boolean isBlockerOneDayLockActive(String packageName) {
-        long startWall = prefs.getLong(PREF_BLOCKER_ONEDAY_LOCK_START_MILLIS_PREFIX + packageName, 0L);
-        long startElapsed = prefs.getLong(PREF_BLOCKER_ONEDAY_LOCK_START_ELAPSED_PREFIX + packageName, 0L);
-        
-        if (startWall <= 0) return false;
-
-        if (isClockTampered(startWall, startElapsed)) {
-            return true;
-        }
-
-        long elapsedMs = System.currentTimeMillis() - startWall;
-        
-        int intensity = prefs.getInt(PREF_BLOCKER_INTENSITY, 0);
-        long targetMs;
-        if (intensity == 3) {
-            java.util.Calendar cal = java.util.Calendar.getInstance();
-            cal.setTimeInMillis(startWall);
-            cal.set(java.util.Calendar.HOUR_OF_DAY, 23);
-            cal.set(java.util.Calendar.MINUTE, 59);
-            cal.set(java.util.Calendar.SECOND, 59);
-            cal.set(java.util.Calendar.MILLISECOND, 999);
-            targetMs = cal.getTimeInMillis() - startWall;
-        } else {
-            targetMs = 24 * 60 * 60 * 1000L;
-        }
-        
-        return elapsedMs < targetMs;
+        return getBlockerOneDayLockRemainingMs(packageName) > 0;
     }
 
     public long getBlockerOneDayLockRemainingMs(String packageName) {
-        long startWall = prefs.getLong(PREF_BLOCKER_ONEDAY_LOCK_START_MILLIS_PREFIX + packageName, 0L);
+        String millisKey = BLOCKER_ONEDAY_MILLIS_PREFIX + packageName;
+        long startWall = prefs.getLong(millisKey, 0L);
         if (startWall <= 0) return 0;
-        
-        long elapsedMs = System.currentTimeMillis() - startWall;
-        
-        int intensity = prefs.getInt(PREF_BLOCKER_INTENSITY, 0);
-        long targetMs;
-        if (intensity == 3) {
-            java.util.Calendar cal = java.util.Calendar.getInstance();
+
+        long duration = DAY_MS;
+        if (prefs.getInt(PREF_BLOCKER_INTENSITY, 0) == 3) {
+            // Temp Lock ends at midnight of the day it started.
+            Calendar cal = Calendar.getInstance();
             cal.setTimeInMillis(startWall);
-            cal.set(java.util.Calendar.HOUR_OF_DAY, 23);
-            cal.set(java.util.Calendar.MINUTE, 59);
-            cal.set(java.util.Calendar.SECOND, 59);
-            cal.set(java.util.Calendar.MILLISECOND, 999);
-            targetMs = cal.getTimeInMillis() - startWall;
-        } else {
-            targetMs = 24 * 60 * 60 * 1000L;
+            cal.set(Calendar.HOUR_OF_DAY, 0);
+            cal.set(Calendar.MINUTE, 0);
+            cal.set(Calendar.SECOND, 0);
+            cal.set(Calendar.MILLISECOND, 0);
+            cal.add(Calendar.DAY_OF_YEAR, 1);
+            duration = cal.getTimeInMillis() - startWall;
         }
-        
-        return Math.max(0, targetMs - elapsedMs);
+        return remaining(millisKey, BLOCKER_ONEDAY_TRUSTED_PREFIX + packageName, duration);
     }
 
     // --- 10-Min Window blocker tracker ---
 
-    /**
-     * Returns true if the 10-min bypass window has already been used today.
-     * Uses both wall-clock date AND elapsed-realtime to prevent clock-advance tampering:
-     * - Rewind detection: isClockTampered(0,0) checks the maxSeen timestamp.
-     * - Forward detection: if < 24h of real elapsed time has passed since the grant, still locked.
-     */
-    public boolean hasUsed10MinWindowToday(String packageName, String todayDateString) {
-        // 1. Clock-rewind tamper check
-        if (isClockTampered(0, 0)) return true;
-
-        // 2. Forward-clock tamper check via elapsed realtime
-        //    (SystemClock.elapsedRealtime() cannot be faked without a reboot)
-        long grantElapsed = prefs.getLong(PREF_10MIN_WINDOW_GRANT_ELAPSED_PREFIX + packageName, 0L);
-        if (grantElapsed > 0) {
-            long elapsedSinceGrant = SystemClock.elapsedRealtime() - grantElapsed;
-            if (elapsedSinceGrant < 24L * 60 * 60 * 1000) {
-                return true; // Less than 24h of real time has elapsed since the grant
-            }
+    /** True until a full day has passed since the last 10-minute window was granted for this app. */
+    public boolean hasUsed10MinWindowToday(String packageName) {
+        String key = WINDOW_GRANT_PREFIX + packageName;
+        if (!prefs.contains(key)) return false;
+        long now = TrustedClock.now(context);
+        long passed = now - prefs.getLong(key, 0L);
+        if (passed < 0) {
+            prefs.edit().putLong(key, now).apply();
+            return true;
         }
-
-        // 3. Normal date-string check
-        String lastUsedDate = prefs.getString(PREF_BLOCKER_10MIN_WINDOW_DATE_PREFIX + packageName, "");
-        return todayDateString.equals(lastUsedDate);
+        return passed < DAY_MS;
     }
 
-    public void mark10MinWindowUsed(String packageName, String todayDateString) {
-        updateMaxSeenTime(); // Ensure maxSeen is current before granting
-        prefs.edit()
-                .putString(PREF_BLOCKER_10MIN_WINDOW_DATE_PREFIX + packageName, todayDateString)
-                .putLong(PREF_10MIN_WINDOW_GRANT_ELAPSED_PREFIX + packageName, SystemClock.elapsedRealtime())
-                .apply();
+    public void mark10MinWindowUsed(String packageName) {
+        prefs.edit().putLong(WINDOW_GRANT_PREFIX + packageName, TrustedClock.now(context)).apply();
     }
 }

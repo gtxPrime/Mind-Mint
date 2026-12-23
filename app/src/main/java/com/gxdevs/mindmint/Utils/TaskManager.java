@@ -40,12 +40,16 @@ public class TaskManager {
         prefs.edit().clear().apply();
     }
 
-    public void saveTasks(List<Task> tasks) {
-        taskDao.deleteAll();
-        List<TaskEntity> entities = new ArrayList<>();
-        for (Task t : tasks)
-            entities.add(toTaskEntity(t));
-        taskDao.insertAll(entities);
+    /** Marks every task linked to a habit as done or open, together with the habit itself. */
+    public void setHabitTasksCompleted(String habitId, boolean completed) {
+        for (Task task : loadTasks()) {
+            if (!habitId.equals(task.getHabitId()) || task.isCompleted() == completed) continue;
+            task.setCompleted(completed);
+            task.setCompletedDate(completed ? new Date() : null);
+            taskDao.update(toTaskEntity(task));
+        }
+        updateDailyStats();
+        updateWidgets();
     }
 
     public List<Task> loadTasks() {

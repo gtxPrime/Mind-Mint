@@ -19,7 +19,6 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
-import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.preference.PreferenceManager;
@@ -65,16 +64,6 @@ public class BlockingOverlayDisplayActivity extends AppCompatActivity {
         btnUnlockApp = findViewById(R.id.btn_unlock_app);
         btnGoBack = findViewById(R.id.btn_go_back);
         challengeLockMgr = new ChallengeLockManager(this);
-
-        registerForActivityResult(
-                new ActivityResultContracts.StartActivityForResult(),
-                result -> {
-                    if (result.getResultCode() == RESULT_OK) {
-                        finish();
-                    } else {
-                        handleBackPress();
-                    }
-                });
 
         processIntent(getIntent());
         setupTimer();
@@ -177,7 +166,7 @@ public class BlockingOverlayDisplayActivity extends AppCompatActivity {
             challengeType = sp.getString(ChallengeLockManager.PREF_BLOCKER_CHALLENGE_TYPE, "none");
         }
 
-        if ("oneday".equals(challengeType)) {
+        if ("oneday".equals(challengeType) && currentBlockedPackageName != null) {
             // 1-Day lockout: show countdown + Go Back (HOME) button.
             btnGoBack.setVisibility(View.VISIBLE);
             btnGoBack.setOnClickListener(v -> handleBackPress());
@@ -198,13 +187,6 @@ public class BlockingOverlayDisplayActivity extends AppCompatActivity {
                         return;
                     }
                     long remainingMs = challengeLockMgr.getBlockerOneDayLockRemainingMs(currentBlockedPackageName);
-                    if (remainingMs <= 0) {
-                        if (tv_blocking_subtitle != null) {
-                            tv_blocking_subtitle.setText("Strict lockout active.\nClock tampering detected! Cooldown locked.");
-                        }
-                        handler.postDelayed(this, 1000);
-                        return;
-                    }
                     long hours = remainingMs / (60 * 60 * 1000L);
                     long minutes = (remainingMs / (60 * 1000L)) % 60;
                     long seconds = (remainingMs / 1000L) % 60;
@@ -224,7 +206,7 @@ public class BlockingOverlayDisplayActivity extends AppCompatActivity {
             TextView tv_blocking_subtitle = findViewById(R.id.tv_blocking_subtitle);
             if (tv_blocking_subtitle != null) {
                 tv_blocking_subtitle.setText(
-                    "This app is permanently blocked.\nChange your Blocker Intensity in Settings to unlock.");
+                    "This app is permanently blocked.\nLeaving Permanent mode takes 24 hours.");
             }
 
         } else {

@@ -189,7 +189,7 @@ public class RepeatOptionsBottomSheet extends BottomSheetDialogFragment {
         String[] frequencyTypes = {"day", "week", "month", "year"};
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
                 requireContext(),
-                R.layout.spinner_dropdown_item,
+                R.layout.spinner_selected_item,
                 frequencyTypes
         );
         adapter.setDropDownViewResource(R.layout.spinner_dropdown_item);

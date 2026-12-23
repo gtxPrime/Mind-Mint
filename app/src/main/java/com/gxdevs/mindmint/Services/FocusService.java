@@ -18,6 +18,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -30,6 +31,7 @@ import com.gxdevs.mindmint.Models.Task;
 import com.gxdevs.mindmint.R;
 import com.gxdevs.mindmint.Utils.MintCrystals;
 import com.gxdevs.mindmint.Utils.TaskManager;
+import com.gxdevs.mindmint.Utils.TrustedClock;
 import com.gxdevs.mindmint.Widgets.FocusTimerWidgetProvider;
 import com.gxdevs.mindmint.Widgets.PomodoroTimerWidgetProvider;
 import com.gxdevs.mindmint.db.MindMintRoomDatabase;
@@ -57,6 +59,18 @@ public class FocusService extends Service {
     public static final String ACTION_STOP_TIMER = "com.gxdevs.mindmint.Services.action.STOP_TIMER";
     public static final String ACTION_PAUSE_TIMER = "com.gxdevs.mindmint.Services.action.PAUSE_TIMER";
     public static final String ACTION_RESUME_TIMER = "com.gxdevs.mindmint.Services.action.RESUME_TIMER";
+    /** Sent by the alarm at the end of a session. Unlike ACTION_STOP_TIMER it also works in Lock-In. */
+    private static final String ACTION_FINISH_TIMER = "com.gxdevs.mindmint.Services.action.FINISH_TIMER";
+    private static final String ACTION_RESTORE_SESSION = "com.gxdevs.mindmint.Services.action.RESTORE_SESSION";
+    /** Start extra: end the running session first. Without it a start is ignored while a session runs. */
+    public static final String EXTRA_REPLACE_SESSION = "replaceSession";
+
+    // Written while a session runs, so that a reboot doesn't lose it.
+    private static final String CHECKPOINT_PREFS = "focus_checkpoint";
+    private static final String CHECKPOINT_BOOT = "boot";
+    private static final String CHECKPOINT_ELAPSED = "elapsed";
+    private static final String CHECKPOINT_TRUSTED = "trusted";
+    private static final long NOTIFICATION_INTERVAL_MS = 30_000L;
 
     // Persistent state for robust background handling
     private static final String STATE_PREFS = "FOCUS_TIMER_STATE";
@@ -106,6 +120,8 @@ public class FocusService extends Service {
     private final Handler notificationHandler = new Handler(Looper.getMainLooper());
     private Handler durationHandler;
     private boolean completedNaturally = false;
+    /** One session is being ended to make room for the next: the service must stay alive. */
+    private boolean replacingSession = false;
     private int lastCompletedDurationMinutes = 0;
     private AlarmManager alarmManager;
     private FocusDao focusDao;
@@ -169,7 +185,11 @@ public class FocusService extends Service {
             this.isLockedIn = prefs.getBoolean(PREF_IS_LOCKED_IN, false);
             this.isOpenEnded = prefs.getBoolean(PREF_IS_OPEN_ENDED, false);
 
-            boolean isInfinite = currentDurationInMillis == Long.MAX_VALUE || isOpenEnded;
+            boolean isInfinite = currentDurationInMillis == Long.MAX_VALUE;
+
+            adjustAfterReboot(now);
+            // First of all: a service started in the foreground must show this even if it ends at once.
+            startForegroundWithType(createNotification(getElapsedMillis()));
 
             // Handle paused states
             if (isPaused && isBreak) {
@@ -210,7 +230,7 @@ public class FocusService extends Service {
 
                 // Check if we exceeded total duration while killed
                 if (!isInfinite && totalFocusIfStillRunning >= currentDurationInMillis) {
-                    stopTimer();
+                    endSession();
                     return;
                 }
 
@@ -229,12 +249,90 @@ public class FocusService extends Service {
         }
     }
 
+    /**
+     * Brings back a session that a reboot or a crash cut short. Clears a Lock-In flag that no session
+     * stands behind, which would otherwise keep apps blocked for ever.
+     */
+    public static void restoreIfNeeded(Context context) {
+        if (isPublicFocusRun) return;
+        FocusStateEntity state = MindMintRoomDatabase.getInstance(context).focusDao().getState();
+        if (state != null && state.active) {
+            try {
+                context.startForegroundService(new Intent(context, FocusService.class).setAction(ACTION_RESTORE_SESSION));
+            } catch (IllegalStateException e) {
+                // Not allowed from the background right now. Opening the app tries again.
+                Log.w(TAG, "Couldn't restore the focus session", e);
+            }
+        } else {
+            clearSessionPrefs(context);
+        }
+    }
+
+    private static void clearSessionPrefs(Context context) {
+        PreferenceManager.getDefaultSharedPreferences(context).edit()
+                .putBoolean(PREF_IS_LOCKED_IN, false)
+                .putBoolean(PREF_IS_OPEN_ENDED, false)
+                .remove(PREF_LINKED_TASK_ID)
+                .apply();
+    }
+
+    private int bootCount() {
+        return Settings.Global.getInt(getContentResolver(), Settings.Global.BOOT_COUNT, 0);
+    }
+
+    private void saveCheckpoint() {
+        getSharedPreferences(CHECKPOINT_PREFS, MODE_PRIVATE).edit()
+                .putInt(CHECKPOINT_BOOT, bootCount())
+                .putLong(CHECKPOINT_ELAPSED, getElapsedMillis())
+                .putLong(CHECKPOINT_TRUSTED, TrustedClock.now(this))
+                .apply();
+    }
+
+    /** The saved times count from the previous boot and mean nothing in this one. */
+    private void adjustAfterReboot(long now) {
+        SharedPreferences checkpoint = getSharedPreferences(CHECKPOINT_PREFS, MODE_PRIVATE);
+        boolean sameBoot = checkpoint.contains(CHECKPOINT_BOOT)
+                ? checkpoint.getInt(CHECKPOINT_BOOT, 0) == bootCount()
+                : currentSegmentStartMillis <= now;
+        if (sameBoot) return;
+
+        long banked = accumulatedFocusTime;
+        accumulatedFocusTime = Math.max(banked, checkpoint.getLong(CHECKPOINT_ELAPSED, 0));
+        currentSegmentStartMillis = now;
+        breakStartTime = now;
+        idleTimeoutStart = now;
+        // Time the phone was off isn't focus time, but it does bring the end of the session closer.
+        if (!isPaused && currentDurationInMillis != Long.MAX_VALUE && checkpoint.contains(CHECKPOINT_TRUSTED)) {
+            long away = TrustedClock.now(this) - checkpoint.getLong(CHECKPOINT_TRUSTED, 0);
+            currentDurationInMillis = Math.max(accumulatedFocusTime, currentDurationInMillis - Math.max(0, away));
+        }
+        persistState();
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Log.d(TAG, "onStartCommand received action: " + (intent != null ? intent.getAction() : "null intent"));
         if (intent != null && intent.getAction() != null) {
             switch (intent.getAction()) {
+                case ACTION_RESTORE_SESSION:
+                    stopIfIdle(); // onCreate has already restored the session if there was one
+                    break;
+                case ACTION_FINISH_TIMER:
+                    if (isOverdue()) endSession();
+                    else if (isRunning) scheduleNextEvent();
+                    else stopIfIdle();
+                    break;
                 case ACTION_START_FOREGROUND_SERVICE:
+                    if (isRunning) {
+                        if (isLockedIn || !intent.getBooleanExtra(EXTRA_REPLACE_SESSION, false)) {
+                            // Must not touch the running session: this is how Lock-In could be ended early.
+                            startForegroundWithType(createNotification(getElapsedMillis()));
+                            break;
+                        }
+                        replacingSession = true;
+                        endSession();
+                        replacingSession = false;
+                    }
                     currentDurationInMillis = intent.getLongExtra("durationInMillis", Long.MAX_VALUE);
 
                     // Config Extras
@@ -254,6 +352,12 @@ public class FocusService extends Service {
                         currentDurationInMillis = 12 * 60 * 60 * 1000L;
                     }
 
+                    // Nobody can stop Lock-In, so it needs an end the user chose.
+                    if (isLockedIn && (isOpenEnded || currentDurationInMillis == Long.MAX_VALUE)) {
+                        isLockedIn = false;
+                        Toast.makeText(this, "Lock-In needs a time limit. Starting normal focus.", Toast.LENGTH_LONG).show();
+                    }
+
                     // Persist state for service recreation
                     PreferenceManager.getDefaultSharedPreferences(this).edit()
                             .putBoolean(PREF_IS_LOCKED_IN, isLockedIn)
@@ -269,13 +373,7 @@ public class FocusService extends Service {
                     Log.d(TAG, "ACTION_START_FOREGROUND_SERVICE: duration = " + currentDurationInMillis +
                             ", pomodoro=" + isPomodoroEnabled + ", topic=" + currentTopicName);
 
-                    if (!isRunning) {
-                        startTimer(currentDurationInMillis);
-                    } else {
-                        // Update params if needed? Usually we don't change config mid-run
-                        startForegroundWithType(createNotification(getElapsedMillis()));
-                        notificationHandler.post(updateNotificationTask);
-                    }
+                    startTimer(currentDurationInMillis);
                     break;
                 case ACTION_STOP_TIMER:
                     Log.d(TAG, "ACTION_STOP_TIMER received");
@@ -284,6 +382,7 @@ public class FocusService extends Service {
                         break;
                     }
                     stopTimer();
+                    if (!isRunning) stopSelf();
                     return START_NOT_STICKY;
                 case ACTION_PAUSE_TIMER:
                     Log.d(TAG, "ACTION_PAUSE_TIMER received");
@@ -295,15 +394,28 @@ public class FocusService extends Service {
                     break;
                 case ACTION_RESUME_TIMER:
                     Log.d(TAG, "ACTION_RESUME_TIMER received");
-                    if (isLockedIn) {
-                        Log.w(TAG, "Ignoring ACTION_RESUME_TIMER because Locked-In Mode is active.");
-                        break;
-                    }
                     resumeTimer();
                     break;
             }
+        } else if (!isRunning) {
+            stopSelf(); // Restarted by the system with nothing to restore
+            return START_NOT_STICKY;
         }
-        return START_STICKY;
+        return isRunning ? START_STICKY : START_NOT_STICKY;
+    }
+
+    /** Started in the foreground with nothing to do. Android still demands a notification first. */
+    private void stopIfIdle() {
+        if (isRunning) return;
+        clearSessionPrefs(this);
+        startForegroundWithType(createNotification(0));
+        stopForeground(true);
+        stopSelf();
+    }
+
+    private boolean isOverdue() {
+        return isRunning && !isPaused && !isBreak && currentDurationInMillis != Long.MAX_VALUE
+                && getElapsedMillis() >= currentDurationInMillis;
     }
 
     @Override
@@ -320,6 +432,8 @@ public class FocusService extends Service {
             currentSegmentStartMillis = sessionStartRealtime;
             accumulatedFocusTime = 0L;
             isBreak = false;
+            isPaused = false;
+            crystalRevealFraction = 0f;
             isRunning = true;
             isPublicFocusRun = true;
             completedNaturally = false;
@@ -361,12 +475,12 @@ public class FocusService extends Service {
                 long delay = finishTime - now;
 
                 if (delay <= 0) {
-                    stopTimer();
+                    endSession();
                     return;
                 }
 
                 nextEventDelay = delay;
-                nextEventRunnable = this::stopTimer;
+                nextEventRunnable = this::endSession;
             }
         }
 
@@ -437,7 +551,8 @@ public class FocusService extends Service {
             updateWidgets();
         } else {
             SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
-            boolean autoStart = prefs.getBoolean("pref_auto_start_break", true);
+            // Waiting for a tap would let the idle timeout end a Lock-In session early.
+            boolean autoStart = isLockedIn || prefs.getBoolean("pref_auto_start_break", true);
 
             isBreak = false;
             if (autoStart) {
@@ -456,7 +571,10 @@ public class FocusService extends Service {
             updateWidgets();
         }
 
+        if (!isRunning) return;
         startForegroundWithType(createNotification(getElapsedMillis()));
+        notificationHandler.removeCallbacks(updateNotificationTask);
+        notificationHandler.post(updateNotificationTask);
     }
 
     private void scheduleBreakEnd() {
@@ -497,17 +615,25 @@ public class FocusService extends Service {
             session.start_time_ms = wallStartTimeMillis;
             session.end_time_ms = System.currentTimeMillis();
             session.duration_ms = elapsedFocusMillis;
-            session.date_str = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
+            session.date_str = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
             session.topic_name = currentTopicName;
             focusDao.insertSession(session);
         } catch (Exception e) {
             Log.e(TAG, "Error saving focus session on auto-kill", e);
         }
 
+        if (linkedTaskId != null) {
+            updateLinkedTaskStatus(linkedTaskId, "IDLE", elapsedFocusMillis);
+            sendBroadcast(new Intent(ACTION_TASK_FOCUS_UPDATE)
+                    .setPackage(getPackageName()).putExtra(EXTRA_TASK_ID, linkedTaskId));
+            linkedTaskId = null;
+        }
+
         // Reset state
         isRunning = false;
         isPaused = false;
         isBreak = false;
+        isLockedIn = false;
         isPublicFocusRun = false;
         sessionStartRealtime = 0L;
         wallStartTimeMillis = 0L;
@@ -519,15 +645,12 @@ public class FocusService extends Service {
         focusDao.insertOrReplaceState(state);
 
         // Clear ALL session prefs — prevents stale Lock In / task-link state
-        PreferenceManager.getDefaultSharedPreferences(this).edit()
-                .putBoolean(PREF_IS_LOCKED_IN, false)
-                .putBoolean(PREF_IS_OPEN_ENDED, false)
-                .remove(PREF_LINKED_TASK_ID)
-                .apply();
+        clearSessionPrefs(this);
 
         durationHandler.removeCallbacksAndMessages(null);
         notificationHandler.removeCallbacks(updateNotificationTask);
         cancelStopAlarm();
+        updateWidgets();
 
         Toast.makeText(this, "Session saved due to inactivity.", Toast.LENGTH_SHORT).show();
 
@@ -563,7 +686,7 @@ public class FocusService extends Service {
     }
 
     public void pauseTimer() {
-        if (!isRunning || isPaused)
+        if (!isRunning || isPaused || isLockedIn)
             return;
 
         long now = SystemClock.elapsedRealtime();
@@ -646,7 +769,7 @@ public class FocusService extends Service {
     }
 
     private void saveDailyFocusStat(long elapsedSeconds) {
-        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
         Long cur = focusDao.getSecondsForDate(today);
         long newVal = (cur != null ? cur : 0L) + elapsedSeconds;
         FocusDailyStatEntity e = new FocusDailyStatEntity();
@@ -655,7 +778,16 @@ public class FocusService extends Service {
         focusDao.insertOrReplaceDaily(e);
     }
 
+    /** Ends the session on the user's request. Does nothing in Lock-In until its time is up. */
     public void stopTimer() {
+        if (isLockedIn && isRunning && !isOverdue()) {
+            Toast.makeText(this, "Lock-In can't be stopped early.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        endSession();
+    }
+
+    private void endSession() {
         if (isRunning) {
             // Capture session type BEFORE any state is cleared
             final boolean wasTaskSession = (linkedTaskId != null) || isLockedIn;
@@ -686,6 +818,7 @@ public class FocusService extends Service {
             isRunning = false;
             isPaused = false;
             isBreak = false;
+            isLockedIn = false;
             isPublicFocusRun = false;
             sessionStartRealtime = 0L;
             wallStartTimeMillis = 0L;
@@ -719,18 +852,14 @@ public class FocusService extends Service {
             if (linkedTaskId != null) {
                 updateLinkedTaskStatus(linkedTaskId, "IDLE", elapsedFocusMillis);
                 // Broadcast so TasksFragment can refresh the list
-                Intent taskUpdate = new Intent(ACTION_TASK_FOCUS_UPDATE);
+                Intent taskUpdate = new Intent(ACTION_TASK_FOCUS_UPDATE).setPackage(getPackageName());
                 taskUpdate.putExtra(EXTRA_TASK_ID, linkedTaskId);
                 sendBroadcast(taskUpdate);
                 linkedTaskId = null;
             }
 
             // Clear prefs
-            PreferenceManager.getDefaultSharedPreferences(this).edit()
-                    .putBoolean(PREF_IS_LOCKED_IN, false)
-                    .putBoolean(PREF_IS_OPEN_ENDED, false)
-                    .remove(PREF_LINKED_TASK_ID)
-                    .apply();
+            clearSessionPrefs(this);
 
             // Save detailed session history (FOCUS TIME ONLY)
             try {
@@ -738,7 +867,7 @@ public class FocusService extends Service {
                 session.start_time_ms = actualStartTime;
                 session.end_time_ms = System.currentTimeMillis();
                 session.duration_ms = elapsedFocusMillis; // Focus time only
-                session.date_str = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
+                session.date_str = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
                 session.topic_name = (currentTopicName != null && !currentTopicName.isEmpty()) ? currentTopicName
                         : "Untitled";
 
@@ -772,6 +901,8 @@ public class FocusService extends Service {
             // Show a high-priority completion notification if finished naturally (only for non-task sessions)
             if (completedNaturally && !wasTaskSession)
                 showCompletionNotification(lastCompletedDurationMinutes, coinsAwarded);
+
+            if (replacingSession) return;
 
             stopForeground(true);
             stopSelf();
@@ -811,7 +942,7 @@ public class FocusService extends Service {
     public void stopService() {
         Log.d(TAG, "stopService called from Activity.");
         stopTimer();
-        stopSelf();
+        if (!isRunning) stopSelf();
     }
 
     public boolean isTimerRunning() {
@@ -823,8 +954,8 @@ public class FocusService extends Service {
             return 0L;
 
         long now = SystemClock.elapsedRealtime();
-        if (isBreak) {
-            // In break, elapsed focus time is just what we accumulated
+        if (isBreak || isPaused) {
+            // In break or paused, elapsed focus time is just what we accumulated
             return accumulatedFocusTime;
         } else {
             // In focus, it's accumulated + current segment
@@ -853,18 +984,19 @@ public class FocusService extends Service {
                 long elapsedMillis = getElapsedMillis();
 
                 // Catch-up: stop if total duration exceeded (Doze may have delayed Handler)
-                if (currentDurationInMillis != Long.MAX_VALUE && !isPaused && !isBreak
-                        && elapsedMillis >= currentDurationInMillis) {
-                    stopTimer();
+                if (isOverdue()) {
+                    endSession();
                     return;
                 }
+                saveCheckpoint();
 
                 Notification notification = createNotification(elapsedMillis);
                 NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
                 if (manager != null) {
                     manager.notify(NOTIFICATION_ID, notification);
                 }
-                notificationHandler.postDelayed(this, 1000);
+                // The system draws the running clock itself. Only a break has a countdown in its text.
+                notificationHandler.postDelayed(this, isBreak ? 1000 : NOTIFICATION_INTERVAL_MS);
             } else {
                 notificationHandler.removeCallbacks(this);
             }
@@ -873,8 +1005,8 @@ public class FocusService extends Service {
 
     private PendingIntent getStopPendingIntent() {
         Intent stopIntent = new Intent(this, FocusService.class);
-        stopIntent.setAction(ACTION_STOP_TIMER);
-        return PendingIntent.getService(this, 1001, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        stopIntent.setAction(ACTION_FINISH_TIMER);
+        return PendingIntent.getForegroundService(this, 1004, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     private void cancelStopAlarm() {
@@ -901,7 +1033,7 @@ public class FocusService extends Service {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
             Log.d(TAG, "Scheduled stop alarm in " + delayMs + "ms");
         } catch (SecurityException e) {
-            Log.w(TAG, "Cannot schedule exact alarm: " + e.getMessage());
+            alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
         }
     }
 
@@ -928,7 +1060,6 @@ public class FocusService extends Service {
         boolean isInfinite = currentDurationInMillis == Long.MAX_VALUE || isOpenEnded;
         long remainingMillis = currentDurationInMillis - elapsedMillis;
         if (remainingMillis < 0) remainingMillis = 0;
-        String timeStr = isInfinite ? formatTime(elapsedMillis) : formatTime(remainingMillis);
 
         if (isPaused && isBreak) {
             title = "Focus Paused - Take a Break";
@@ -947,23 +1078,23 @@ public class FocusService extends Service {
         } else {
             if (isLockedIn) {
                 title = "Locked In Mode Active";
-                contentText = timeStr + " • Eliminating distractions";
+                contentText = "Eliminating distractions";
                 subText = "Locked In";
             } else if (linkedTaskId != null) {
                 title = "Focusing on Task";
                 subText = "Task Focus";
                 if (currentTopicName != null && !currentTopicName.trim().isEmpty()) {
-                    contentText = timeStr + " • Task: " + currentTopicName;
+                    contentText = "Task: " + currentTopicName;
                 } else {
-                    contentText = timeStr + " • Focusing on Task";
+                    contentText = "Focusing on Task";
                 }
             } else {
                 title = "Focus Mode Active";
                 subText = "Deep Focus";
                 if (currentTopicName != null && !currentTopicName.trim().isEmpty()) {
-                    contentText = timeStr + " • Tag: " + currentTopicName;
+                    contentText = "Tag: " + currentTopicName;
                 } else {
-                    contentText = timeStr + " • Focus Active";
+                    contentText = "Focus Active";
                 }
             }
         }
@@ -1166,7 +1297,7 @@ public class FocusService extends Service {
         SharedPreferences appPrefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         long total = appPrefs.getLong(TOTAL_FOCUSED_TIME_KEY, 0);
         if (total > sum) {
-            String today = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
+            String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
             Long cur = focusDao.getSecondsForDate(today);
             FocusDailyStatEntity e = new FocusDailyStatEntity();
             e.date = today;

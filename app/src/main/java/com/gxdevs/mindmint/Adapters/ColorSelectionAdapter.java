@@ -60,8 +60,10 @@ public class ColorSelectionAdapter extends RecyclerView.Adapter<ColorSelectionAd
         holder.itemView.setScaleY(scale);
         
         holder.itemView.setOnClickListener(v -> {
+            int newPos = holder.getBindingAdapterPosition();
+            if (newPos == RecyclerView.NO_POSITION) return;
             int oldPos = selectedPosition;
-            selectedPosition = position;
+            selectedPosition = newPos;
             if (oldPos != -1) {
                 notifyItemChanged(oldPos);
             }

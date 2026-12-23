@@ -83,6 +83,8 @@ import com.gxdevs.mindmint.Models.Habit;
 import com.gxdevs.mindmint.R;
 import com.gxdevs.mindmint.Utils.HabitManager;
 import com.gxdevs.mindmint.Utils.MintCrystals;
+import com.gxdevs.mindmint.Utils.PauseManager;
+import com.gxdevs.mindmint.Utils.ProtectionRules;
 import com.gxdevs.mindmint.Utils.SettingsLockManager;
 import com.gxdevs.mindmint.Utils.ChallengeLockManager;
 import com.gxdevs.mindmint.Utils.StreakManager;
@@ -107,7 +109,6 @@ public class HomeFragment extends Fragment {
     private SharedPreferences sharedPreferences, prefs;
     private static final String KEY_FIRST_NAME = "user_first_name";
     private static final String PREFS_NAME = "AppData";
-    private MaterialButton blockerBtn;
     private MaterialButton playPause;
     private MaterialButton reportBtn;
     private MaterialSwitch ytSwitch, instaSwitch, snapSwitch;
@@ -121,6 +122,7 @@ public class HomeFragment extends Fragment {
     private static final String KEY_AFFIRM_VISIT_COUNT = "affirm_visit_count";
     private static final String KEY_DATA_MIGRATION_SHOWN = "data_migration_dialog_shown";
     private static final String KEY_HOME_TUTORIAL_SHOWN = "home_tutorial_shown";
+    private static final String KEY_NAME_TIP_SHOWN = "name_tip_shown";
     private static final String KEY_NAME_EDIT_HINT_SHOWN = "name_edit_hint_shown";
     private View view;
     private BottomSheetDialog pauseTimer;
@@ -209,7 +211,6 @@ public class HomeFragment extends Fragment {
         if (mindCard != null) mindCard.setAlpha(0f);
         if (focusCard != null) focusCard.setAlpha(0f);
         if (taskCard != null) taskCard.setAlpha(0f);
-        if (blockerBtn != null) { blockerBtn.setAlpha(0f); blockerBtn.setScaleX(0.6f); blockerBtn.setScaleY(0.6f); }
         if (playPause != null) { playPause.setAlpha(0f); playPause.setScaleX(0.6f); playPause.setScaleY(0.6f); }
         if (reportBtn != null) { reportBtn.setAlpha(0f); reportBtn.setScaleX(0.6f); reportBtn.setScaleY(0.6f); }
     }
@@ -226,22 +227,11 @@ public class HomeFragment extends Fragment {
         if (taskCard != null) AnimUtils.bounceIn(taskCard, 180);
 
         // Action buttons spring in after cards
-        if (blockerBtn != null) AnimUtils.bounceIn(blockerBtn, 200);
         if (playPause != null) AnimUtils.bounceIn(playPause, 250);
         if (reportBtn != null) AnimUtils.bounceIn(reportBtn, 300);
     }
 
     private void initClicks() {
-        AnimUtils.attachTouchRipple(blockerBtn);
-        blockerBtn.setOnClickListener(v -> {
-            if (isAccessibilityPermissionGranted(requireContext())) {
-                showBlockerBottomSheet();
-            } else {
-                shakeTheCard();
-                Toast.makeText(requireContext(), "Accessibility permission required", Toast.LENGTH_SHORT).show();
-            }
-        });
-
         AnimUtils.attachTouchRipple(reportBtn);
         reportBtn.setOnClickListener(v -> {
             String reportUrl = "https://forms.gle/rNiEevQ2aEDojpBi9";
@@ -286,9 +276,8 @@ public class HomeFragment extends Fragment {
     private void initViews() {
         prefs = requireContext().getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext());
-        isServicePaused = sharedPreferences.getBoolean("isServicePaused", false);
+        isServicePaused = PauseManager.isPaused(requireContext());
         greetings = view.findViewById(R.id.greetings);
-        blockerBtn = view.findViewById(R.id.blockerBtn);
         playPause = view.findViewById(R.id.playPause);
         reportBtn = view.findViewById(R.id.reportBtn);
         mindCard = view.findViewById(R.id.mindCard);
@@ -336,7 +325,7 @@ public class HomeFragment extends Fragment {
         if (savedName != null && !savedName.trim().isEmpty()) {
             finalTxt = savedName;
         } else {
-            finalTxt = "user";
+            finalTxt = "Hi there";
         }
 
         greetings.setText(finalTxt);
@@ -351,7 +340,7 @@ public class HomeFragment extends Fragment {
         switchView.setOnCheckedChangeListener((buttonView, isChecked) -> {
             SettingsLockManager lm = new SettingsLockManager(requireContext());
 
-            if (!lm.isLockEnabled() || isChecked) {
+            if (isChecked || !lm.needsWeakeningCheck()) {
                 logic.accept(isChecked);
                 return;
             }
@@ -359,7 +348,7 @@ public class HomeFragment extends Fragment {
             buttonView.setOnCheckedChangeListener(null);
             buttonView.setChecked(true);
 
-            lm.authenticate(requireActivity(), reason, new SettingsLockManager.AuthCallback() {
+            lm.authorizeWeakening(requireActivity(), reason, new SettingsLockManager.AuthCallback() {
                 @Override
                 public void onSuccess() {
                     buttonView.setChecked(false);
@@ -459,16 +448,17 @@ public class HomeFragment extends Fragment {
     }
 
     private void resumeService() {
-        Intent intent = new Intent(IntentActions.getActionPauseService(requireContext()));
-        intent.putExtra("pause_duration", 0); // 0 means resume
-        intent.setPackage(requireContext().getPackageName());
-        requireContext().sendBroadcast(intent);
+        PauseManager.resume(requireContext());
         isServicePaused = false;
         updatePlayPauseButton();
         Toast.makeText(requireContext(), "Service Resumed", Toast.LENGTH_SHORT).show();
     }
 
     private void showTimePickerBottomSheet() {
+        if (ProtectionRules.isPermanent(requireContext())) {
+            Toast.makeText(requireContext(), "Can't pause while Permanent mode is on.", Toast.LENGTH_SHORT).show();
+            return;
+        }
         pauseTimer = new BottomSheetDialog(requireContext());
         View bottomSheetView = LayoutInflater.from(requireContext()).inflate(R.layout.bottom_sheet_time,
                 view.findViewById(R.id.bottomSheetTimePickerLayout));
@@ -476,12 +466,15 @@ public class HomeFragment extends Fragment {
         NumberPicker minutePickerBottomSheet = bottomSheetView.findViewById(R.id.minutes_selector_bottom_sheet);
         Button setLimitBtnBottomSheet = bottomSheetView.findViewById(R.id.setLimitBtnBottomSheet);
 
+        ((TextView) bottomSheetView.findViewById(R.id.dateDetails)).setText("Take a break");
+        ((TextView) bottomSheetView.findViewById(R.id.greetings)).setText("Pause blocking");
         setLimitBtnBottomSheet.setText(ContextCompat.getString(requireContext(), R.string.pause));
 
         hourPickerBottomSheet.setMinValue(0);
         hourPickerBottomSheet.setMaxValue(23);
         minutePickerBottomSheet.setMinValue(0);
         minutePickerBottomSheet.setMaxValue(59);
+        minutePickerBottomSheet.setValue(15);
 
         setLimitBtnBottomSheet.setOnClickListener(v -> {
             int hours = hourPickerBottomSheet.getValue();
@@ -490,10 +483,11 @@ public class HomeFragment extends Fragment {
 
             if (pauseDuration > 0) {
                 Runnable doPause = () -> {
-                    Intent intent = new Intent(IntentActions.getActionPauseService(requireContext()));
-                    intent.putExtra("pause_duration", pauseDuration);
-                    intent.setPackage(requireContext().getPackageName());
-                    requireContext().sendBroadcast(intent);
+                    if (!PauseManager.pause(requireContext(), pauseDuration)) {
+                        Toast.makeText(requireContext(), "Blocking can't be paused right now.", Toast.LENGTH_SHORT).show();
+                        pauseTimer.dismiss();
+                        return;
+                    }
                     isServicePaused = true;
                     updatePlayPauseButton();
                     Toast.makeText(requireContext(), "Blocking paused for " + hours + "h " + minutes + "m",
@@ -502,8 +496,8 @@ public class HomeFragment extends Fragment {
                 };
 
                 SettingsLockManager lm = new SettingsLockManager(requireContext());
-                if (lm.isLockEnabled()) {
-                    lm.authenticate(requireActivity(), "Pause Blocker", new SettingsLockManager.AuthCallback() {
+                if (lm.needsWeakeningCheck()) {
+                    lm.authorizeWeakening(requireActivity(), "Pause Blocker", new SettingsLockManager.AuthCallback() {
                         @Override
                         public void onSuccess() {
                             doPause.run();
@@ -520,7 +514,7 @@ public class HomeFragment extends Fragment {
                     doPause.run();
                 }
             } else {
-                pauseTimer.dismiss();
+                Toast.makeText(requireContext(), "Choose how long to pause", Toast.LENGTH_SHORT).show();
             }
         });
 
@@ -531,6 +525,8 @@ public class HomeFragment extends Fragment {
     }
 
     private void updatePlayPauseButton() {
+        updateBlockingStatus();
+        playPause.setContentDescription(isServicePaused ? "Resume blocking" : "Pause blocking");
         if (isServicePaused) {
             playPause.setIcon(ContextCompat.getDrawable(requireContext(), R.drawable.ic_play));
         } else {
@@ -545,8 +541,7 @@ public class HomeFragment extends Fragment {
     public void refreshPauseButtonState() {
         if (!isAdded() || playPause == null)
             return;
-        isServicePaused = PreferenceManager.getDefaultSharedPreferences(requireContext())
-                .getBoolean("isServicePaused", false);
+        isServicePaused = PauseManager.isPaused(requireContext());
         updatePlayPauseButton();
     }
 
@@ -719,6 +714,16 @@ public class HomeFragment extends Fragment {
         bindHabitTile(habitTile2, habitIcon2, habitTitle2, habitStreak2, currentHabits[1]);
         bindHabitTile(habitTile3, habitIcon3, habitTitle3, habitStreak3, currentHabits[2]);
         bindHabitTile(habitTile4, habitIcon4, habitTitle4, habitStreak4, currentHabits[3]);
+
+        // One "Add habit" tile is enough: it takes the place of the first missing habit
+        ConstraintLayout[] tiles = {habitTile1, habitTile2, habitTile3, habitTile4};
+        boolean addShown = false;
+        for (int i = 0; i < tiles.length; i++) {
+            boolean show = currentHabits[i] != null || !addShown;
+            if (currentHabits[i] == null) addShown = true;
+            tiles[i].setVisibility(show ? VISIBLE : GONE);
+        }
+        view.findViewById(R.id.habitRow2).setVisibility(habitTile3.getVisibility());
     }
 
     private void bindHabitTile(ConstraintLayout tile, ImageView icon, TextView title, TextView streak, Habit habit) {
@@ -807,14 +812,7 @@ public class HomeFragment extends Fragment {
         habitManager.markHabit(habit, emotion);
         mintCrystals.addCoins(5);
 
-        // Mark related tasks
-        List<com.gxdevs.mindmint.Models.Task> all = taskManager.loadTasks();
-        for (com.gxdevs.mindmint.Models.Task t : all) {
-            if (habit.getId().equals(t.getHabitId())) {
-                t.setCompleted(true);
-            }
-        }
-        taskManager.saveTasks(all);
+        taskManager.setHabitTasksCompleted(habit.getId(), true);
 
         // Update streak
         if (streakManager != null) {
@@ -838,14 +836,7 @@ public class HomeFragment extends Fragment {
         habitManager.unmarkHabit(habit);
         mintCrystals.subtractCoins(5);
 
-        // Unmark related tasks
-        List<com.gxdevs.mindmint.Models.Task> all = taskManager.loadTasks();
-        for (com.gxdevs.mindmint.Models.Task t : all) {
-            if (habit.getId().equals(t.getHabitId())) {
-                t.setCompleted(false);
-            }
-        }
-        taskManager.saveTasks(all);
+        taskManager.setHabitTasksCompleted(habit.getId(), false);
 
         // Update streak
         if (streakManager != null) {
@@ -1094,14 +1085,39 @@ public class HomeFragment extends Fragment {
 
         boolean isEmpty = tasks == null || tasks.isEmpty();
         if (taskCard != null) {
-            taskCard.setVisibility(isEmpty ? GONE : VISIBLE);
+            view.findViewById(R.id.tasksEmptyText).setVisibility(isEmpty ? VISIBLE : GONE);
+            taskCard.setOnClickListener(isEmpty ? v -> openTasksTab() : null);
+            taskCard.setClickable(isEmpty);
         }
+    }
+
+    private void openTasksTab() {
+        requireActivity().findViewById(R.id.nav_task).performClick();
+    }
+
+    /** Says above the greeting whether blocking really works right now. */
+    private void updateBlockingStatus() {
+        int level = sharedPreferences.getInt(ChallengeLockManager.PREF_BLOCKER_INTENSITY, 0);
+        String status;
+        if (!isAccessibilityPermissionGranted(requireContext()) || level == ProtectionRules.INTENSITY_NONE) {
+            status = "Blocking is off";
+        } else if (PauseManager.isPaused(requireContext())) {
+            status = "Blocking is paused";
+        } else {
+            status = level == ProtectionRules.INTENSITY_REMINDER ? "Reminders are on" : "Blocking is on";
+        }
+        ((TextView) view.findViewById(R.id.welcomeTxt)).setText(status);
     }
 
     private void updateGuidanceBalloon() {
         // Priority 1: Ask for name via a tappable balloon
         if (!isFirstNameSet()) {
-            showNameBalloon();
+            // Once, and not in the same visit as the other tips
+            if (sharedPreferences.getBoolean("lock_in_tutorial_shown", false)
+                    && !sharedPreferences.getBoolean(KEY_NAME_TIP_SHOWN, false)) {
+                sharedPreferences.edit().putBoolean(KEY_NAME_TIP_SHOWN, true).apply();
+                showNameBalloon();
+            }
             return;
         }
 
@@ -1598,11 +1614,13 @@ public class HomeFragment extends Fragment {
             if (view != null) view.post(this::animateEntrance);
         }
         if (view != null) {
+            // The permission may have been turned on or off in Settings since the last visit
+            checkAndShowPermissionCard();
             setupTaskList();
         }
         // Always refresh service state from prefs on resume
         if (sharedPreferences != null) {
-            isServicePaused = sharedPreferences.getBoolean("isServicePaused", false);
+            isServicePaused = PauseManager.isPaused(requireContext());
             if (playPause != null)
                 updatePlayPauseButton();
         }
@@ -1669,7 +1687,13 @@ public class HomeFragment extends Fragment {
             int currentVersionCode = pInfo.versionCode;
             int lastShownVersion = prefs.getInt("last_shown_update_log_version", -1);
 
-            if (lastShownVersion < currentVersionCode) {
+            // Someone who has just installed the app has no older version to compare with
+            boolean newInstall = lastShownVersion == -1
+                    && !sharedPreferences.getBoolean(KEY_HOME_TUTORIAL_SHOWN, false);
+            if (newInstall) {
+                prefs.edit().putInt("last_shown_update_log_version", currentVersionCode).apply();
+                if (onDismiss != null) onDismiss.run();
+            } else if (lastShownVersion < currentVersionCode) {
                 showUpdateLogBottomSheet(pInfo.versionName, onDismiss);
                 prefs.edit().putInt("last_shown_update_log_version", currentVersionCode).apply();
             } else {
@@ -1753,15 +1777,15 @@ public class HomeFragment extends Fragment {
         }
         balloon = new Balloon.Builder(requireContext())
                 .setArrowSize(10)
-                .setArrowOrientation(ArrowOrientation.TOP)
-                .setArrowPosition(0.5f)
+                .setArrowOrientation(ArrowOrientation.BOTTOM)
+                .setArrowPosition(0.12f)
                 .setWidthRatio(0.7f)
                 .setHeight(BalloonSizeSpec.WRAP)
                 .setTextSize(14f)
                 .setCornerRadius(10f)
                 .setAlpha(0.9f)
                 .setPadding(8)
-                .setText("Block distractions instantly")
+                .setText("Choose what to block here")
                 .setTextColor(ContextCompat.getColor(requireContext(), R.color.white))
                 .setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.brainColor))
                 .setBalloonAnimation(BalloonAnimation.ELASTIC)
@@ -1770,9 +1794,10 @@ public class HomeFragment extends Fragment {
                 .setOnBalloonDismissListener(this::showPlayPauseBalloonStep)
                 .build();
 
-        blockerBtn.post(() -> {
+        View blockerTab = requireActivity().findViewById(R.id.nav_unlink);
+        blockerTab.post(() -> {
             if (isAdded() && balloon != null) {
-                balloon.showAlignBottom(blockerBtn);
+                balloon.showAlignTop(blockerTab);
             }
         });
     }

@@ -35,6 +35,7 @@ import com.gxdevs.mindmint.Fragments.SettingsFragment;
 import com.gxdevs.mindmint.Fragments.TasksFragment;
 import com.gxdevs.mindmint.R;
 import com.gxdevs.mindmint.Utils.MidnightResetManager;
+import com.gxdevs.mindmint.Utils.PauseManager;
 import com.gxdevs.mindmint.Utils.Utils;
 import com.gxdevs.mindmint.Utils.AnimUtils;
 
@@ -215,6 +216,8 @@ public class HomeActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         MidnightResetManager.checkAndPerformReset(this);
+        FocusService.restoreIfNeeded(this);
+        PauseManager.restoreAlarm(this);
         updateLockInPillLabel();
 
         lockInPill.postDelayed(this::checkAndShowLockInTutorial, 500);
@@ -282,8 +285,8 @@ public class HomeActivity extends AppCompatActivity {
     }
 
     private void setupNavigation() {
-        navItems.get(0).setOnClickListener(v -> // "Friends" — coming soon
-                Toast.makeText(this, "Your friends are coming soon!", Toast.LENGTH_SHORT).show());
+        navItems.get(0).setOnClickListener(v -> // Blocker
+                startActivity(new Intent(this, BlockerControlActivity.class)));
 
         navItems.get(1).setOnClickListener(v -> // Tasks
                 viewPager.setCurrentItem(HomePagerAdapter.PAGE_TASKS, true));
@@ -447,7 +450,7 @@ public class HomeActivity extends AppCompatActivity {
                                     You will NOT be able to stop the session early. \
                                     Make sure you are ready before confirming.
                                     
-                                    Essential apps (calls, camera, settings) remain accessible.""")
+                                    Essential apps (calls, messages, camera, clock) stay available.""")
                     .setPositiveButton("I'm Ready, Lock In", (d, w) -> {
                         sp.edit().putBoolean(PREF_LOCK_IN_WARNING_SHOWN, true).apply();
                         doStartLockIn(durationMs);
@@ -461,12 +464,8 @@ public class HomeActivity extends AppCompatActivity {
     }
 
     private void doStartLockIn(long durationMs) {
-        SharedPreferences sp = PreferenceManager.getDefaultSharedPreferences(this);
         // Clear any stale pause state that could interfere with the new session
-        sp.edit()
-                .putBoolean("isServicePaused", false)
-                .putLong("resumeTime", 0)
-                .apply();
+        PauseManager.resume(this);
 
         Intent serviceIntent = new Intent(this, FocusService.class);
         serviceIntent.setAction(FocusService.ACTION_START_FOREGROUND_SERVICE);
@@ -593,7 +592,8 @@ public class HomeActivity extends AppCompatActivity {
         if (lockInPill == null || lockInPill.getVisibility() != View.VISIBLE)
             return;
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
-        if (prefs.getBoolean("lock_in_tutorial_shown", false))
+        // On the first visit the home screen shows its own tips
+        if (prefs.getBoolean("lock_in_tutorial_shown", false) || !prefs.getBoolean("home_tutorial_shown", false))
             return;
 
         Balloon balloon = new Balloon.Builder(this)
@@ -606,7 +606,7 @@ public class HomeActivity extends AppCompatActivity {
                 .setCornerRadius(10f)
                 .setAlpha(0.95f)
                 .setPadding(12)
-                .setText("Tap to lock in and block distractive apps!")
+                .setText("Lock In blocks every distracting app until your time is up")
                 .setTextColor(ContextCompat.getColor(this, R.color.white))
                 .setBackgroundColor(ContextCompat.getColor(this, R.color.brainColor))
                 .setBalloonAnimation(BalloonAnimation.ELASTIC)

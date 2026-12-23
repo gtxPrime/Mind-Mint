@@ -92,14 +92,15 @@
     <color name="surface_glass_light">#33FFFFFF</color> <!-- Lighter glass overlay -->
 
     <!-- Text -->
-    <color name="text_primary">#FFFFFF</color>
-    <color name="text_tertiary">#4DFFFFFF</color>
+    <color name="text_primary">#1F2937</color>
+    <color name="text_tertiary">#94A3B8</color>
 
     <!--Settings color-->
 
     <!-- Glass Surfaces -->
     <color name="glass_surface">#991E1E24</color> <!-- 60% opacity -->
-    <color name="glass_stroke">#0DFFFFFF</color> <!-- 5% white -->
+    <color name="glass_stroke">#E2E8F0</color>
+    <color name="chip_background">#F1F5F9</color>
 
     <!-- Critical / Alerts -->
     <color name="glass_critical_bg">#1AF43F5E</color> <!-- Rose 10% -->

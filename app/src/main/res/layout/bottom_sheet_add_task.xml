@@ -31,27 +31,19 @@
         app:layout_constraintTop_toBottomOf="@+id/handleBar">
 
         <TextView
+            style="@style/Text.MindMint.Overline"
             android:id="@+id/dateDetails"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:alpha="0.5"
-            android:fontFamily="@font/poppins_semibold"
-            android:letterSpacing="0.1"
-            android:text="Add a new side-mission"
-            android:textAllCaps="true"
-            android:textColor="?attr/text_secondary"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+            android:text="Plan your day" />
 
         <TextView
+            style="@style/Text.MindMint.SheetTitle"
             android:id="@+id/greetings"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-light"
-            android:lineSpacingMultiplier="0.8"
-            android:text="Create Quest"
-            android:textColor="?attr/text_primary"
-            android:textSize="35sp"
+            android:text="New Task"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/welcomeTxt" />
     </LinearLayout>
@@ -99,7 +91,7 @@
             android:layout_marginStart="12dp"
             android:background="@drawable/bg_input_field"
             android:fontFamily="@font/inter18regular"
-            android:hint="Quest name..."
+            android:hint="Task name"
             android:paddingHorizontal="16dp"
             android:textColor="?attr/text_primary"
             android:textColorHint="?attr/text_tertiary"
@@ -309,8 +301,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="15dp"
-            app:thumbTint="?attr/switchThumb"
-            app:trackTint="?attr/switchTrack" />
+            app:thumbTint="@color/switch_thumb"
+            app:trackTint="@color/switch_track" />
 
     </LinearLayout>
 
@@ -348,8 +340,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="15dp"
-            app:thumbTint="?attr/switchThumb"
-            app:trackTint="?attr/switchTrack" />
+            app:thumbTint="@color/switch_thumb"
+            app:trackTint="@color/switch_track" />
 
     </LinearLayout>
 
@@ -450,28 +442,22 @@
         app:layout_constraintTop_toBottomOf="@+id/focusDurationContainer">
 
         <androidx.appcompat.widget.AppCompatButton
+            style="@style/Button.MindMint.Secondary"
             android:id="@+id/cancelButton"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="52dp"
             android:layout_marginEnd="8dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_brand_gradient"
-            android:fontFamily="@font/poppins_semibold"
-            android:text="Cancel"
-            android:textColor="@color/white"
-            android:textSize="16sp" />
+            android:text="Cancel" />
 
         <androidx.appcompat.widget.AppCompatButton
+            style="@style/Button.MindMint.Primary"
             android:id="@+id/saveButton"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="52dp"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
-            android:background="@drawable/bg_brand_gradient"
-            android:fontFamily="@font/poppins_semibold"
-            android:text="Save"
-            android:textColor="@color/white"
-            android:textSize="16sp" />
+            android:text="Save" />
 
     </LinearLayout>
 

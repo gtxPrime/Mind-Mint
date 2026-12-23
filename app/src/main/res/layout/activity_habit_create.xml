@@ -21,27 +21,19 @@
         app:layout_constraintTop_toTopOf="parent">
 
         <TextView
+            style="@style/Text.MindMint.Overline"
             android:id="@+id/dateDetails"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="@font/poppins_semibold"
-            android:letterSpacing="0.1"
             android:text="THURSDAY, NOV 28"
-            android:layout_marginTop="15dp"
-            android:textAllCaps="true"
-            android:textColor="?attr/text_tertiary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:layout_marginTop="15dp" />
 
         <TextView
+            style="@style/Text.MindMint.ScreenTitle"
             android:id="@+id/greetings"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-light"
-            android:lineSpacingMultiplier="0.8"
-            android:text="Create Ritual"
-            android:textColor="?attr/text_primary"
-            android:textSize="30sp"
+            android:text="New Habit"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/welcomeTxt" />
 
@@ -192,8 +184,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:textColor="?attr/text_primary"
-                        app:thumbTint="?attr/switchThumb"
-                        app:trackTint="?attr/switchTrack"
+                        app:thumbTint="@color/switch_thumb"
+                        app:trackTint="@color/switch_track"
                         app:layout_constraintBottom_toBottomOf="@+id/goalIcon"
                         app:layout_constraintEnd_toEndOf="parent"
                         app:layout_constraintTop_toTopOf="@+id/goalIcon" />
@@ -338,10 +330,10 @@
                         android:id="@+id/effortHolder"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="15dp"
+                        android:layout_marginStart="8dp"
                         android:background="@drawable/bg_segment_container"
                         android:orientation="horizontal"
-                        android:padding="6dp"
+                        android:padding="4dp"
                         app:layout_constraintBottom_toBottomOf="@+id/difficultyIcon"
                         app:layout_constraintEnd_toEndOf="parent"
                         app:layout_constraintStart_toEndOf="@+id/difficultyLabel"
@@ -363,14 +355,15 @@
                             android:id="@+id/effortMedium"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:layout_weight="1"
+                            android:layout_weight="1.4"
                             android:background="@drawable/bg_segment_selected"
                             android:gravity="center"
                             android:paddingVertical="6dp"
                             android:text="Medium"
                             android:textColor="?attr/text_primary"
                             android:textSize="11sp"
-                            android:textStyle="bold" />
+                            android:textStyle="bold" 
+                            android:maxLines="1"/>
 
                         <TextView
                             android:id="@+id/effortHard"
@@ -422,8 +415,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:textColor="?attr/text_primary"
-                        app:thumbTint="?attr/switchThumb"
-                        app:trackTint="?attr/switchTrack"
+                        app:thumbTint="@color/switch_thumb"
+                        app:trackTint="@color/switch_track"
                         app:layout_constraintBottom_toBottomOf="@+id/moodIcon"
                         app:layout_constraintEnd_toEndOf="parent"
                         app:layout_constraintTop_toTopOf="@+id/moodIcon" />
@@ -505,6 +498,7 @@
         android:id="@+id/buttonsRow"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginHorizontal="5dp"
         android:layout_marginTop="18dp"
         android:layout_marginBottom="20dp"
         android:padding="10dp"
@@ -513,26 +507,25 @@
         app:layout_constraintStart_toStartOf="parent">
 
         <androidx.appcompat.widget.AppCompatButton
+            style="@style/Button.MindMint.Secondary"
+            android:textColor="?attr/status_error_text"
             android:id="@+id/btnDelete"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="52dp"
             android:layout_marginEnd="5dp"
-            android:background="@drawable/bg_brand_gradient"
             android:text="Delete"
-            android:textColor="?attr/tintGlobalColor"
             android:visibility="gone"
             app:layout_constraintEnd_toStartOf="@+id/btnDone"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
 
         <androidx.appcompat.widget.AppCompatButton
+            style="@style/Button.MindMint.Primary"
             android:id="@+id/btnDone"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="52dp"
             android:layout_marginStart="5dp"
-            android:background="@drawable/bg_brand_gradient"
             android:text="Save"
-            android:textColor="@color/white"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toEndOf="@id/btnDelete"
             app:layout_constraintTop_toTopOf="parent" />

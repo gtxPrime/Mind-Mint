@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.ColorStateList
@@ -20,7 +21,6 @@ import android.view.LayoutInflater
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -52,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +70,8 @@ import com.gxdevs.mindmint.Common.IntentActions
 import com.gxdevs.mindmint.R
 import com.gxdevs.mindmint.Services.AppUsageAccessibilityService
 import com.gxdevs.mindmint.Utils.ChallengeLockManager
+import com.gxdevs.mindmint.Utils.PauseManager
+import com.gxdevs.mindmint.Utils.ProtectionRules
 import com.gxdevs.mindmint.Utils.SettingsLockManager
 import com.gxdevs.mindmint.Utils.Utils
 import com.gxdevs.mindmint.Activities.LockChallengeActivity
@@ -74,6 +79,7 @@ import com.gxdevs.mindmint.db.MindMintRoomDatabase
 import com.gxdevs.mindmint.db.dao.BlockedAppDao
 import com.gxdevs.mindmint.db.entities.BlockedAppEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,6 +88,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toDrawable
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.gxdevs.mindmint.Utils.AdultDomainListManager
 import com.gxdevs.mindmint.Utils.BlockedSitesManager
 import kotlin.time.Duration.Companion.milliseconds
@@ -95,14 +103,6 @@ class BlockerControlActivity : AppCompatActivity() {
     private lateinit var challengeLockMgr: ChallengeLockManager
 
     private val isAuthenticatedState = mutableStateOf(false)
-
-    private val challengeLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == RESULT_OK) {
-            isAuthenticatedState.value = true
-        } else {
-            finish()
-        }
-    }
 
     private fun showAdultListDownloadDialogAndEnsure(onFinished: (Boolean) -> Unit) {
         val builder = AlertDialog.Builder(this)
@@ -144,37 +144,10 @@ class BlockerControlActivity : AppCompatActivity() {
         settingsLockMgr = SettingsLockManager(this)
         challengeLockMgr = ChallengeLockManager(this)
 
-        // B1/S1: Properly gate entry with real auth — no more hardcoded = true
-        if (settingsLockMgr.isLockEnabled) {
-            val lockType = sharedPrefs.getString(ChallengeLockManager.PREF_SETTINGS_LOCK_TYPE, "device") ?: "device"
-            when (lockType) {
-                "device", "custom" -> {
-                    settingsLockMgr.authenticate(this, "Access Blocker & Lock Center", object : SettingsLockManager.AuthCallback {
-                        override fun onSuccess() { isAuthenticatedState.value = true }
-                        override fun onFailure(reason: String?) { finish() }
-                    })
-                }
-                "oneday" -> {
-                    if (challengeLockMgr.isSettingsOneDayLockActive) {
-                        Toast.makeText(this, "Settings are locked under a 1-Day lockout.", Toast.LENGTH_LONG).show()
-                        finish()
-                    } else {
-                        isAuthenticatedState.value = true
-                    }
-                }
-                else -> {
-                    // Math, text, shake, etc. — launch the challenge screen
-                    challengeLauncher.launch(
-                        Intent(this, LockChallengeActivity::class.java).apply {
-                            putExtra(LockChallengeActivity.EXTRA_LOCK_TYPE, lockType)
-                            putExtra(LockChallengeActivity.EXTRA_IS_SETTINGS_LOCK, true)
-                        }
-                    )
-                }
-            }
-        } else {
-            isAuthenticatedState.value = true
-        }
+        settingsLockMgr.authenticate(this, "Access Blocker & Lock Center", object : SettingsLockManager.AuthCallback {
+            override fun onSuccess() { isAuthenticatedState.value = true }
+            override fun onFailure(reason: String?) { finish() }
+        })
 
         setContent {
             val isAuthenticated by remember { isAuthenticatedState }
@@ -206,6 +179,34 @@ class BlockerControlActivity : AppCompatActivity() {
     }
 }
 
+/** Compose dialogs wrap the context, so a plain cast to an activity fails inside them. */
+private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findFragmentActivity()
+    else -> null
+}
+
+/** Runs [onAllowed] at once when blocking gets stronger, and only after the lock is passed when it gets weaker. */
+private fun guardWeakening(
+    activity: FragmentActivity?,
+    lockMgr: SettingsLockManager,
+    weaker: Boolean,
+    reason: String,
+    onDenied: () -> Unit = {},
+    onAllowed: () -> Unit
+) {
+    if (!weaker || !lockMgr.needsWeakeningCheck()) {
+        onAllowed()
+    } else if (activity == null) {
+        onDenied()
+    } else {
+        lockMgr.authorizeWeakening(activity, reason, object : SettingsLockManager.AuthCallback {
+            override fun onSuccess() = onAllowed()
+            override fun onFailure(reason: String?) = onDenied()
+        })
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BlockerControlScreen(
@@ -228,7 +229,7 @@ fun BlockerControlScreen(
     val brandPink = themeColor(R.attr.brand_pink, Color(0xFFFF6B6B))
 
     // Preferences States
-    var isServicePaused by remember { mutableStateOf(sharedPrefs.getBoolean("isServicePaused", false)) }
+    var isServicePaused by remember { mutableStateOf(PauseManager.isPaused(context)) }
     var blockerIntensity by remember { mutableIntStateOf(sharedPrefs.getInt(ChallengeLockManager.PREF_BLOCKER_INTENSITY, 0)) }
     var blockWebsites by remember { mutableStateOf(sharedPrefs.getBoolean(AppUsageAccessibilityService.PREF_BLOCK_BROWSERS_DOOMSCROLLING_ENABLED, false)) }
     var blockAdultContent by remember { mutableStateOf(sharedPrefs.getBoolean(AppUsageAccessibilityService.PREF_BLOCK_ADULT_SITES_ENABLED, false)) }
@@ -252,7 +253,7 @@ fun BlockerControlScreen(
             BlockedAppEntity().apply { packageName = "com.twitter.android"; appName = "Twitter"; isRestricted = false; scope = "section"; useMod = false; sectionViewId = Utils.twitterViewId }
         )
     }
-    var appsList by remember { mutableStateOf(defaultDisplayApps) }
+    var appsList by remember { mutableStateOf(defaultDisplayApps, neverEqualPolicy()) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             blockedAppDao?.let { dao ->
@@ -278,7 +279,7 @@ fun BlockerControlScreen(
             while (true) {
                 val resumeTime = sharedPrefs.getLong("resumeTime", 0L)
                 val remaining = resumeTime - System.currentTimeMillis()
-                if (remaining <= 0) { isServicePaused = false; pauseCountdownText = ""; break }
+                if (remaining <= 0 || !PauseManager.isPaused(context)) { isServicePaused = false; pauseCountdownText = ""; break }
                 val h = remaining / 3_600_000L
                 val m = (remaining / 60_000L) % 60
                 val s = (remaining / 1_000L) % 60
@@ -301,23 +302,20 @@ fun BlockerControlScreen(
 
     fun setServicePauseState(paused: Boolean, duration: Long) {
         activityContext?.let {
-            val intent = Intent(IntentActions.getActionPauseService(it)).apply {
-                putExtra("pause_duration", duration)
-                setPackage(it.packageName)
-            }
-            it.sendBroadcast(intent)
+            val changed = if (paused) PauseManager.pause(it, duration) else { PauseManager.resume(it); true }
+            if (changed) isServicePaused = paused
+            else Toast.makeText(it, "Blocking can't be paused right now.", Toast.LENGTH_SHORT).show()
         }
-        sharedPrefs.edit {
-            putBoolean("isServicePaused", paused)
-            putLong("resumeTime", if (paused) System.currentTimeMillis() + duration else 0)
-        }
-        isServicePaused = paused
     }
 
     fun saveIntensity(level: Int) {
         // B3: Combined into a single atomic edit{} call (was two separate calls)
         sharedPrefs.edit {
             putInt(ChallengeLockManager.PREF_BLOCKER_INTENSITY, level)
+            // "oneday" belongs to Permanent. Left behind, it would lock lower levels for a day too.
+            if (level != 4 && sharedPrefs.getString(ChallengeLockManager.PREF_BLOCKER_CHALLENGE_TYPE, "none") == "oneday") {
+                putString(ChallengeLockManager.PREF_BLOCKER_CHALLENGE_TYPE, "math")
+            }
             when (level) {
                 2 -> {
                     putBoolean(AppUsageAccessibilityService.PREF_REMIND_DOOM_SCROLLING_ENABLED, true)
@@ -338,8 +336,41 @@ fun BlockerControlScreen(
                 }
             }
         }
+        // A finished wait only counts for the Permanent period it was started in.
+        ChallengeLockManager(context).clearPermanentRelease()
+        if (level == 4 && isServicePaused) setServicePauseState(false, 0)
         blockerIntensity = level
         notifyServiceConfigChanged()
+    }
+
+    fun requestIntensity(level: Int) {
+        val current = sharedPrefs.getInt(ChallengeLockManager.PREF_BLOCKER_INTENSITY, 0)
+        if (level == current) return
+        val weaker = ProtectionRules.isWeakerLevel(context, current, level)
+        guardWeakening(activityContext, settingsLockMgr, weaker, "Lower Blocker Level") {
+            if (level == ProtectionRules.INTENSITY_PERMANENT) showNuclearWarningDialog = true
+            else saveIntensity(level)
+        }
+    }
+
+    val pageScroll = rememberScrollState()
+    val pageScope = rememberCoroutineScope()
+
+    // Can change in Settings while this screen is in the background
+    var accessibilityOn by remember { mutableStateOf(Utils.isAccessibilityPermissionGranted(context)) }
+    DisposableEffect(activityContext) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                accessibilityOn = Utils.isAccessibilityPermissionGranted(context)
+                isServicePaused = PauseManager.isPaused(context)
+                val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                deviceAdminActive = dpm?.isAdminActive(
+                    ComponentName(context, "com.gxdevs.mindmint.Receivers.MindMintDeviceAdminReceiver")
+                ) == true
+            }
+        }
+        activityContext?.lifecycle?.addObserver(observer)
+        onDispose { activityContext?.lifecycle?.removeObserver(observer) }
     }
 
     Box(
@@ -353,7 +384,7 @@ fun BlockerControlScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .animateContentSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(pageScroll)
                 .padding(bottom = 24.dp)
         ) {
             // Toolbar
@@ -365,7 +396,7 @@ fun BlockerControlScreen(
             ) {
                 Column {
                     Text(
-                        text = "APP BLOCKER",
+                        text = "APPS AND WEBSITES",
                         fontFamily = PoppinsFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 12.sp,
@@ -373,12 +404,38 @@ fun BlockerControlScreen(
                         letterSpacing = 1.sp
                     )
                     Text(
-                        text = "Blocker Control",
+                        text = "Blocker",
                         fontFamily = PoppinsFamily,
                         fontWeight = FontWeight.Normal,
                         fontSize = 28.sp,
                         color = textPrimary
                     )
+                }
+            }
+
+            // Says what is really happening, so nobody relies on a blocker that isn't blocking
+            val blockedAppCount = appsList.count { it.isRestricted }
+            val blocksSomething = blockedAppCount > 0 || blockWebsites || blockAdultContent
+            val isBlocking = accessibilityOn && !isServicePaused && blockerIntensity > 0
+            val statusTitle = when {
+                !accessibilityOn || blockerIntensity == 0 -> "Blocking is off"
+                isServicePaused -> "Blocking is paused"
+                !blocksSomething -> "Nothing to block yet"
+                blockerIntensity == ProtectionRules.INTENSITY_REMINDER -> "Reminders are on"
+                else -> "Blocking is on"
+            }
+            val statusText = when {
+                !accessibilityOn -> "Turn on accessibility access to start"
+                blockerIntensity == 0 -> "Choose a blocker level below to start"
+                isServicePaused -> if (pauseCountdownText.isNotEmpty()) "Resumes in $pauseCountdownText" else "Resumes soon"
+                !blocksSomething -> "Pick at least one app below"
+                else -> {
+                    val level = blockerLevels.first { it.value == blockerIntensity }.name
+                    when (blockedAppCount) {
+                        0 -> "Websites · $level"
+                        1 -> "1 app · $level"
+                        else -> "$blockedAppCount apps · $level"
+                    }
                 }
             }
 
@@ -408,47 +465,47 @@ fun BlockerControlScreen(
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.shield),
-                            contentDescription = "Blocker Status",
-                            tint = brandPink,
+                            contentDescription = null,
+                            tint = if (isBlocking && blocksSomething) brandPink else textTertiary,
                             modifier = Modifier.size(24.dp)
                         )
                     }
                     Spacer(modifier = Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Blocker Status",
+                            text = statusTitle,
                             fontFamily = PoppinsFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 16.sp,
                             color = textPrimary
                         )
                         Text(
-                            text = if (isServicePaused) {
-                                if (pauseCountdownText.isNotEmpty()) "Paused — resumes in $pauseCountdownText"
-                                else "Blocker is currently paused"
-                            } else "Active protection enabled",
+                            text = statusText,
                             fontFamily = InterFamily,
                             fontSize = 13.sp,
                             color = textTertiary
                         )
                     }
                     Switch(
-                        checked = !isServicePaused,
+                        checked = isBlocking,
                         onCheckedChange = { checked ->
                             if (!checked) {
                                 // S5: PERMANENT mode cannot be paused
                                 if (blockerIntensity == 4) {
                                     Toast.makeText(activityContext, "Cannot pause — Permanent lock is active.", Toast.LENGTH_SHORT).show()
-                                } else if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                                    settingsLockMgr.authenticate(activityContext, "Pause Blocker Protection", object : SettingsLockManager.AuthCallback {
+                                } else if (settingsLockMgr.needsWeakeningCheck() && activityContext != null) {
+                                    settingsLockMgr.authorizeWeakening(activityContext, "Pause Blocker Protection", object : SettingsLockManager.AuthCallback {
                                         override fun onSuccess() { showPauseDialog = true }
                                         override fun onFailure(reason: String?) {}
                                     })
                                 } else {
                                     showPauseDialog = true
                                 }
+                            } else if (!accessibilityOn) {
+                                activityContext?.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                             } else {
-                                setServicePauseState(false, 0)
+                                if (isServicePaused) setServicePauseState(false, 0)
+                                if (blockerIntensity == 0) requestIntensity(ProtectionRules.INTENSITY_FRICTION)
                             }
                         },
                         colors = SwitchDefaults.colors(
@@ -475,6 +532,47 @@ fun BlockerControlScreen(
                 }
             }
 
+            // Both locks start off, so blocking could be switched off with one tap
+            if (isBlocking && blocksSomething && (!settingsLockEnabled || !deviceAdminActive)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(brandPink.copy(alpha = 0.12f))
+                        .clickable(role = Role.Button) {
+                            pageScope.launch { pageScroll.animateScrollTo(pageScroll.maxValue) }
+                        }
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Make it harder to quit",
+                            fontFamily = PoppinsFamily,
+                            fontSize = 15.sp,
+                            color = textPrimary
+                        )
+                        Text(
+                            text = when {
+                                settingsLockEnabled -> "Turn on Uninstall Protection"
+                                deviceAdminActive -> "Turn on Settings Lock"
+                                else -> "Turn on Settings Lock and Uninstall Protection"
+                            },
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            color = textTertiary
+                        )
+                    }
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        tint = brandPink,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
             RestrictedAppsGridSection(
                 appsList = appsList,
                 blockedAppDao = blockedAppDao,
@@ -488,12 +586,16 @@ fun BlockerControlScreen(
                 activityContext = activityContext,
                 onAppUpdated = { updatedApp ->
                     appsList = appsList.map {
-                        if (it.packageName == updatedApp.packageName) {
-                            it.isRestricted = updatedApp.isRestricted
-                            it.useMod = updatedApp.useMod
+                        if (it.packageName != updatedApp.packageName) it
+                        else BlockedAppEntity().apply {
+                            packageName = updatedApp.packageName
+                            appName = updatedApp.appName
+                            isRestricted = updatedApp.isRestricted
+                            scope = updatedApp.scope
+                            useMod = updatedApp.useMod
+                            sectionViewId = updatedApp.sectionViewId
                         }
-                        it
-                    }.toList()
+                    }
                 }
             )
 
@@ -512,199 +614,22 @@ fun BlockerControlScreen(
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Text(
-                        text = "Blocker Intensity",
+                        text = "Blocker Level",
                         fontFamily = PoppinsFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 16.sp,
                         color = textPrimary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = when (blockerIntensity) {
-                            0 -> "NONE: Blocker is completely inactive."
-                            1 -> "FRICTION: Complete a challenge to unlock temporarily."
-                            2 -> "REMINDER: Popup warnings show periodically."
-                            3 -> "TEMP LOCK: Hard lock when daily limit is reached."
-                            4 -> "PERMANENT: Complete block with no challenge bypasses."
-                            else -> ""
-                        },
-                        fontFamily = InterFamily,
-                        fontSize = 13.sp,
-                        color = themeColor(R.attr.text_secondary, Color(0xFF64748B)),
-                        lineHeight = 18.sp
+                    BlockerLevelPicker(
+                        selected = blockerIntensity,
+                        onSelect = { requestIntensity(it) },
+                        PoppinsFamily = PoppinsFamily,
+                        InterFamily = InterFamily,
+                        textPrimary = textPrimary,
+                        textSecondary = themeColor(R.attr.text_secondary, Color(0xFF64748B)),
+                        brandPink = brandPink
                     )
-
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    val intensityInteractionSource = remember { MutableInteractionSource() }
-                    val isPressed by intensityInteractionSource.collectIsPressedAsState()
-                    val isDragged by intensityInteractionSource.collectIsDraggedAsState()
-                    val isSliderActive = isPressed || isDragged
-
-                    val thumbHeight by animateDpAsState(
-                        targetValue = if (isSliderActive) 30.dp else 24.dp,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
-                    )
-                    val trackHeight by animateDpAsState(
-                        targetValue = if (isSliderActive) 18.dp else 16.dp,
-                        animationSpec = tween(200)
-                    )
-
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Slider(
-                            value = blockerIntensity.toFloat(),
-                            onValueChange = { valInt ->
-                                blockerIntensity = valInt.toInt()
-                            },
-                            onValueChangeFinished = {
-                                val currentIntensity = sharedPrefs.getInt(ChallengeLockManager.PREF_BLOCKER_INTENSITY, 0)
-                                if (blockerIntensity != currentIntensity) {
-                                    if (blockerIntensity < currentIntensity) {
-                                        if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                                            settingsLockMgr.authenticate(activityContext, "Decrease Blocker Intensity", object : SettingsLockManager.AuthCallback {
-                                                override fun onSuccess() {
-                                                    if (blockerIntensity == 4) {
-                                                        showNuclearWarningDialog = true
-                                                    } else {
-                                                        saveIntensity(blockerIntensity)
-                                                    }
-                                                }
-                                                override fun onFailure(reason: String?) {
-                                                    blockerIntensity = currentIntensity
-                                                }
-                                            })
-                                        } else {
-                                            if (blockerIntensity == 4) {
-                                                showNuclearWarningDialog = true
-                                            } else {
-                                                saveIntensity(blockerIntensity)
-                                            }
-                                        }
-                                    } else {
-                                        if (blockerIntensity == 4) {
-                                            showNuclearWarningDialog = true
-                                        } else {
-                                            saveIntensity(blockerIntensity)
-                                        }
-                                    }
-                                }
-                            },
-                            valueRange = 0f..4f,
-                            steps = 3,
-                            interactionSource = intensityInteractionSource,
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = SliderDefaults.colors(
-                                thumbColor = brandPink,
-                                activeTrackColor = Color.Transparent,
-                                inactiveTrackColor = Color.Transparent,
-                                activeTickColor = Color.Transparent,
-                                inactiveTickColor = Color.Transparent
-                            ),
-                            track = { state ->
-                                val fraction = state.coercedValueAsFraction
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(trackHeight)
-                                        .clip(RoundedCornerShape(trackHeight / 2))
-                                        .background(themeColor(R.attr.glass_stroke, Color(0xFFE2E8F0)))
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .fillMaxWidth(fraction = fraction)
-                                            .clip(RoundedCornerShape(trackHeight / 2))
-                                            .background(brandPink)
-                                    )
-                                    if (fraction < 0.95f) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.CenterEnd)
-                                                .padding(end = 8.dp)
-                                                .size(4.dp)
-                                                .clip(CircleShape)
-                                                .background(brandPink)
-                                        )
-                                    }
-                                }
-                            },
-                            thumb = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 4.dp, height = thumbHeight)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(brandPink)
-                                )
-                            }
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val labels = listOf("NONE", "FRICTION", "REMINDER", "TEMP LOCK", "PERMANENT")
-                            labels.forEachIndexed { index, label ->
-                                val isSelected = blockerIntensity == index
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null
-                                        ) {
-                                            val currentIntensity = sharedPrefs.getInt(ChallengeLockManager.PREF_BLOCKER_INTENSITY, 0)
-                                            if (index != currentIntensity) {
-                                                if (index < currentIntensity) {
-                                                    if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                                                        settingsLockMgr.authenticate(activityContext, "Decrease Blocker Intensity", object : SettingsLockManager.AuthCallback {
-                                                            override fun onSuccess() {
-                                                                if (index == 4) {
-                                                                    showNuclearWarningDialog = true
-                                                                } else {
-                                                                    blockerIntensity = index
-                                                                    saveIntensity(index)
-                                                                }
-                                                            }
-                                                            // B2: Revert label to saved value on auth failure
-                                                            override fun onFailure(reason: String?) {
-                                                                blockerIntensity = currentIntensity
-                                                            }
-                                                        })
-                                                    } else {
-                                                        if (index == 4) {
-                                                            showNuclearWarningDialog = true
-                                                        } else {
-                                                            blockerIntensity = index
-                                                            saveIntensity(index)
-                                                        }
-                                                    }
-                                                } else {
-                                                    if (index == 4) {
-                                                        showNuclearWarningDialog = true
-                                                    } else {
-                                                        blockerIntensity = index
-                                                        saveIntensity(index)
-                                                    }
-                                                }
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontFamily = PoppinsFamily,
-                                        fontSize = 7.5.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSelected) brandPink else textTertiary,
-                                        modifier = Modifier.alpha(if (isSelected) 1f else 0.6f),
-                                        textAlign = TextAlign.Center,
-                                        softWrap = false,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
 
@@ -814,7 +739,7 @@ fun BlockerControlScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Web Blocker", fontFamily = PoppinsFamily, fontSize = 15.sp, color = textPrimary)
                             Text(
-                                text = if (blockWebsites) "Block specified websites and urls (Tap to edit sites)" else "Block specified websites and urls",
+                                text = if (blockWebsites) "Block the websites you choose (Tap to edit sites)" else "Block the websites you choose",
                                 fontFamily = InterFamily,
                                 fontSize = 12.sp,
                                 color = textTertiary
@@ -841,8 +766,8 @@ fun BlockerControlScreen(
                                         notifyServiceConfigChanged()
                                     }
                                 } else {
-                                    if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                                        settingsLockMgr.authenticate(activityContext, "Disable Web Blocker", object : SettingsLockManager.AuthCallback {
+                                    if (settingsLockMgr.needsWeakeningCheck() && activityContext != null) {
+                                        settingsLockMgr.authorizeWeakening(activityContext, "Disable Web Blocker", object : SettingsLockManager.AuthCallback {
                                             override fun onSuccess() {
                                                 sharedPrefs.edit {
                                                     putBoolean(
@@ -891,7 +816,7 @@ fun BlockerControlScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Block Adult Sites", fontFamily = PoppinsFamily, fontSize = 15.sp, color = textPrimary)
                             Text(
-                                text = if (blockAdultContent) "Filters adult urls automatically (Tap to update list)" else "Filters adult urls automatically",
+                                text = if (blockAdultContent) "Block known adult websites (Tap to update list)" else "Block known adult websites",
                                 fontFamily = InterFamily,
                                 fontSize = 12.sp,
                                 color = textTertiary
@@ -920,8 +845,8 @@ fun BlockerControlScreen(
                                         }
                                     }
                                 } else {
-                                    if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                                        settingsLockMgr.authenticate(activityContext, "Disable Adult Sites Blocker", object : SettingsLockManager.AuthCallback {
+                                    if (settingsLockMgr.needsWeakeningCheck() && activityContext != null) {
+                                        settingsLockMgr.authorizeWeakening(activityContext, "Disable Adult Sites Blocker", object : SettingsLockManager.AuthCallback {
                                             override fun onSuccess() {
                                                 sharedPrefs.edit {putBoolean(AppUsageAccessibilityService.PREF_BLOCK_ADULT_SITES_ENABLED, false)}
                                                 blockAdultContent = false
@@ -956,27 +881,26 @@ fun BlockerControlScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Settings Lock", fontFamily = PoppinsFamily, fontSize = 15.sp, color = textPrimary)
-                            Text("Protect control settings with lock type", fontFamily = InterFamily, fontSize = 12.sp, color = textTertiary)
+                            Text("Ask before blocking can be weakened", fontFamily = InterFamily, fontSize = 12.sp, color = textTertiary)
                         }
                         Spacer(modifier = Modifier.width(16.dp))
                         Switch(
                             checked = settingsLockEnabled,
                             onCheckedChange = { checked ->
                                 if (checked) {
-                                    val currentType = sharedPrefs.getString(ChallengeLockManager.PREF_SETTINGS_LOCK_TYPE, "device")
-                                    if ("custom" == currentType && !settingsLockMgr.hasCustomPin() && activityContext != null) {
-                                        settingsLockMgr.showSetCustomPinDialog(activityContext, false) {
-                                            settingsLockMgr.isLockEnabled = true
-                                            settingsLockEnabled = true
-                                        }
-                                    } else {
+                                    val turnOn = {
                                         settingsLockMgr.isLockEnabled = true
                                         settingsLockEnabled = true
+                                    }
+                                    if (activityContext != null) {
+                                        settingsLockMgr.prepareLockType(activityContext, settingsLockMgr.lockType, turnOn)
+                                    } else {
+                                        turnOn()
                                     }
                                 } else {
                                     settingsLockEnabled = true // temporary revert until authed
                                     activityContext?.let { act ->
-                                        settingsLockMgr.authenticate(act, "Disable Settings Lock", object : SettingsLockManager.AuthCallback {
+                                        settingsLockMgr.authorizeWeakening(act, "Disable Settings Lock", object : SettingsLockManager.AuthCallback {
                                             override fun onSuccess() {
                                                 settingsLockMgr.isLockEnabled = false
                                                 settingsLockEnabled = false
@@ -1036,7 +960,7 @@ fun BlockerControlScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Uninstall Protection", fontFamily = PoppinsFamily, fontSize = 15.sp, color = textPrimary)
-                            Text("Uses Device Admin privileges to secure app", fontFamily = InterFamily, fontSize = 12.sp, color = textTertiary)
+                            Text("Stop Mind Mint from being removed", fontFamily = InterFamily, fontSize = 12.sp, color = textTertiary)
                         }
                         Switch(
                             checked = deviceAdminActive,
@@ -1047,14 +971,14 @@ fun BlockerControlScreen(
                                     if (dpm?.isAdminActive(component) == false && activityContext != null) {
                                         val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
                                             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, component)
-                                            putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Grants Mind Mint Device Admin rights to prevent uninstall.")
+                                            putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, "Stops Mind Mint from being uninstalled until you turn this off in the app.")
                                         }
                                         activityContext.startActivity(intent)
                                     }
                                 } else {
                                     deviceAdminActive = true // temp revert
                                     activityContext?.let { act ->
-                                        settingsLockMgr.authenticate(act, "Disable Uninstall Protection", object : SettingsLockManager.AuthCallback {
+                                        settingsLockMgr.authorizeWeakening(act, "Disable Uninstall Protection", object : SettingsLockManager.AuthCallback {
                                             override fun onSuccess() {
                                                 sharedPrefs.edit {putLong(
                                                     AppUsageAccessibilityService.PREF_ADMIN_GUARD_TRUSTED_TOKEN,
@@ -1085,10 +1009,7 @@ fun BlockerControlScreen(
 
         // Blocker Pause Dialog Picker
         if (showPauseDialog) {
-            ComposeDialog(onDismissRequest = {
-                setServicePauseState(false, 0)
-                showPauseDialog = false
-            }) {
+            ComposeDialog(onDismissRequest = { showPauseDialog = false }) {
                 var selectedHour by remember { mutableIntStateOf(0) }
                 var selectedMinute by remember { mutableIntStateOf(30) }
 
@@ -1184,10 +1105,7 @@ fun BlockerControlScreen(
                             horizontalArrangement = Arrangement.End
                         ) {
                             TextButton(
-                                onClick = {
-                                    setServicePauseState(false, 0)
-                                    showPauseDialog = false
-                                }
+                                onClick = { showPauseDialog = false }
                             ) {
                                 Text("Cancel", color = textTertiary)
                             }
@@ -1198,7 +1116,9 @@ fun BlockerControlScreen(
                                     // E4: Prevent zero-duration from silently calling resume
                                     if (pauseDuration > 0) {
                                         setServicePauseState(true, pauseDuration)
-                                        Toast.makeText(activityContext, "Blocker paused for ${selectedHour}h ${selectedMinute}m", Toast.LENGTH_SHORT).show()
+                                        if (isServicePaused) {
+                                            Toast.makeText(activityContext, "Blocker paused for ${selectedHour}h ${selectedMinute}m", Toast.LENGTH_SHORT).show()
+                                        }
                                         showPauseDialog = false
                                     } else {
                                         Toast.makeText(activityContext, "Please select a pause duration greater than 0 minutes.", Toast.LENGTH_SHORT).show()
@@ -1254,7 +1174,7 @@ fun BlockerControlScreen(
                         )
 
                         Text(
-                            text = "Are you sure? Once Permanent lock level is active, you CANNOT bypass any locks, pauses, or change control settings. This lock is permanent until you manually change the intensity level.",
+                            text = "Are you sure? Once Permanent lock level is active, you CANNOT bypass any locks, pauses, or change control settings. To leave Permanent mode you have to ask for it and then wait 24 hours.",
                             fontFamily = InterFamily,
                             fontSize = 14.sp,
                             color = themeColor(R.attr.text_secondary, Color(0xFF64748B)),
@@ -1302,6 +1222,81 @@ fun BlockerControlScreen(
     }
 }
 
+private class BlockerLevel(val value: Int, val name: String, val description: String)
+
+/** From mildest to strictest, which is not the order of the saved numbers. */
+private val blockerLevels = listOf(
+    BlockerLevel(ProtectionRules.INTENSITY_NONE, "Off", "Nothing is blocked."),
+    BlockerLevel(ProtectionRules.INTENSITY_REMINDER, "Reminder", "Pop-ups nudge you while you scroll. Apps still open."),
+    BlockerLevel(ProtectionRules.INTENSITY_FRICTION, "Friction", "Solve a challenge each time you open an app."),
+    BlockerLevel(ProtectionRules.INTENSITY_TEMP_LOCK, "Temp lock", "Apps lock for 24 hours once you hit your daily limit."),
+    BlockerLevel(ProtectionRules.INTENSITY_PERMANENT, "Permanent", "Apps never open. Leaving this level takes 24 hours.")
+)
+
+@Composable
+private fun BlockerLevelPicker(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    PoppinsFamily: FontFamily,
+    InterFamily: FontFamily,
+    textPrimary: Color,
+    textSecondary: Color,
+    brandPink: Color
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        blockerLevels.forEach { level ->
+            val isSelected = level.value == selected
+            val shape = RoundedCornerShape(16.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(if (isSelected) brandPink.copy(alpha = 0.12f) else Color.Transparent)
+                    .border(
+                        1.dp,
+                        if (isSelected) brandPink else themeColor(R.attr.glass_stroke, Color(0xFFE2E8F0)),
+                        shape
+                    )
+                    .selectable(
+                        selected = isSelected,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(level.value) }
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = level.name,
+                        fontFamily = PoppinsFamily,
+                        fontSize = 14.sp,
+                        color = if (isSelected) brandPink else textPrimary
+                    )
+                    Text(
+                        text = level.description,
+                        fontFamily = InterFamily,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = textSecondary
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                RadioButton(
+                    selected = isSelected,
+                    onClick = null,
+                    colors = RadioButtonDefaults.colors(selectedColor = brandPink, unselectedColor = textSecondary)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun ChallengeSelectorSection(
     sharedPrefs: SharedPreferences,
@@ -1327,7 +1322,7 @@ fun ChallengeSelectorSection(
     )
 
     val challenges = listOf("math", "shake", "scream", "breath")
-    val labels = listOf("Math", "Shake", "Scream", "10 sec")
+    val labels = listOf("Math", "Shake", "Scream", "Breathe")
     val tabCount = challenges.size
     val selectedIndex = challenges.indexOf(selectedChallenge).coerceAtLeast(0)
 
@@ -1373,8 +1368,8 @@ fun ChallengeSelectorSection(
                             indication = null
                         ) {
                             if (selectedChallenge != key) {
-                                if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                                    settingsLockMgr.authenticate(activityContext, "Change Challenge Type", object : SettingsLockManager.AuthCallback {
+                                if (settingsLockMgr.needsWeakeningCheck() && activityContext != null) {
+                                    settingsLockMgr.authorizeWeakening(activityContext, "Change Challenge Type", object : SettingsLockManager.AuthCallback {
                                         override fun onSuccess() {
                                             sharedPrefs.edit { putString(ChallengeLockManager.PREF_BLOCKER_CHALLENGE_TYPE, key) }
                                             selectedChallenge = key
@@ -1440,8 +1435,12 @@ fun ReminderIntervalSliders(
         InterFamily = InterFamily,
         onValueChange = { intervalMinutes = it },
         onFinished = {
-            sharedPrefs.edit {putInt(AppUsageAccessibilityService.PREF_REMIND_DOOM_SCROLLING_MINUTES, intervalMinutes)}
-            onChanged()
+            val saved = sharedPrefs.getInt(AppUsageAccessibilityService.PREF_REMIND_DOOM_SCROLLING_MINUTES, 5)
+            val chosen = intervalMinutes
+            guardWeakening(activityContext, settingsLockMgr, chosen > saved, "Show Reminders Less Often", { intervalMinutes = saved }) {
+                sharedPrefs.edit { putInt(AppUsageAccessibilityService.PREF_REMIND_DOOM_SCROLLING_MINUTES, chosen) }
+                onChanged()
+            }
         }
     )
 
@@ -1463,8 +1462,12 @@ fun ReminderIntervalSliders(
         InterFamily = InterFamily,
         onValueChange = { popupSeconds = it },
         onFinished = {
-            sharedPrefs.edit {putInt(AppUsageAccessibilityService.PREF_BLOCKING_POPUP_DURATION_SEC, popupSeconds)}
-            onChanged()
+            val chosen = popupSeconds
+            val saved = sharedPrefs.getInt(AppUsageAccessibilityService.PREF_BLOCKING_POPUP_DURATION_SEC, chosen)
+            guardWeakening(activityContext, settingsLockMgr, chosen < saved, "Shorten Warning Popup", { popupSeconds = saved }) {
+                sharedPrefs.edit { putInt(AppUsageAccessibilityService.PREF_BLOCKING_POPUP_DURATION_SEC, chosen) }
+                onChanged()
+            }
         }
     )
 
@@ -1484,9 +1487,11 @@ fun ReminderIntervalSliders(
         Switch(
             checked = requireFriction,
             onCheckedChange = { checked ->
-                sharedPrefs.edit {putBoolean("pref_reminder_friction_enabled", checked)}
-                requireFriction = checked
-                onChanged()
+                guardWeakening(activityContext, settingsLockMgr, !checked, "Turn Off Friction") {
+                    sharedPrefs.edit { putBoolean("pref_reminder_friction_enabled", checked) }
+                    requireFriction = checked
+                    onChanged()
+                }
             },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
@@ -1596,8 +1601,8 @@ fun TempLockSliders(
                             indication = null
                         ) {
                             if (limitType != key) {
-                                if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                                    settingsLockMgr.authenticate(activityContext, "Change Temp Lock Trigger Type", object : SettingsLockManager.AuthCallback {
+                                if (settingsLockMgr.needsWeakeningCheck() && activityContext != null) {
+                                    settingsLockMgr.authorizeWeakening(activityContext, "Change Temp Lock Trigger Type", object : SettingsLockManager.AuthCallback {
                                         override fun onSuccess() {
                                             sharedPrefs.edit {
                                                 putString("pref_temp_lock_limit_type", key)
@@ -1655,8 +1660,12 @@ fun TempLockSliders(
             InterFamily = InterFamily,
             onValueChange = { scrollLimit = it },
             onFinished = {
-                sharedPrefs.edit { putLong("pref_daily_scroll_limit", scrollLimit.toLong()) }
-                onChanged()
+                val chosen = scrollLimit
+                val saved = sharedPrefs.getLong("pref_daily_scroll_limit", chosen.toLong())
+                guardWeakening(activityContext, settingsLockMgr, chosen > saved, "Raise Scroll Limit", { scrollLimit = saved.toInt() }) {
+                    sharedPrefs.edit { putLong("pref_daily_scroll_limit", chosen.toLong()) }
+                    onChanged()
+                }
             }
         )
         Spacer(modifier = Modifier.height(16.dp))
@@ -1681,8 +1690,14 @@ fun TempLockSliders(
             InterFamily = InterFamily,
             onValueChange = { timeLimitMinutes = it },
             onFinished = {
-                sharedPrefs.edit { putFloat(AppUsageAccessibilityService.PREF_BLOCK_AFTER_WASTED_TIME_HOURS, timeLimitMinutes.toFloat() / 60) }
-                onChanged()
+                val chosen = timeLimitMinutes
+                val saved = Math.round(
+                    sharedPrefs.getFloat(AppUsageAccessibilityService.PREF_BLOCK_AFTER_WASTED_TIME_HOURS, chosen / 60f) * 60
+                )
+                guardWeakening(activityContext, settingsLockMgr, chosen > saved, "Raise Time Limit", { timeLimitMinutes = saved }) {
+                    sharedPrefs.edit { putFloat(AppUsageAccessibilityService.PREF_BLOCK_AFTER_WASTED_TIME_HOURS, chosen / 60f) }
+                    onChanged()
+                }
             }
         )
         Spacer(modifier = Modifier.height(16.dp))
@@ -1703,9 +1718,11 @@ fun TempLockSliders(
         Switch(
             checked = requireReminders,
             onCheckedChange = { checked ->
-                sharedPrefs.edit {putBoolean("pref_temp_lock_reminders_enabled", checked)}
-                requireReminders = checked
-                onChanged()
+                guardWeakening(activityContext, settingsLockMgr, !checked, "Turn Off Reminder Popups") {
+                    sharedPrefs.edit { putBoolean("pref_temp_lock_reminders_enabled", checked) }
+                    requireReminders = checked
+                    onChanged()
+                }
             },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
@@ -1747,9 +1764,11 @@ fun TempLockSliders(
         Switch(
             checked = requireFriction,
             onCheckedChange = { checked ->
-                sharedPrefs.edit {putBoolean("pref_temp_lock_friction_enabled", checked)}
-                requireFriction = checked
-                onChanged()
+                guardWeakening(activityContext, settingsLockMgr, !checked, "Turn Off Friction") {
+                    sharedPrefs.edit { putBoolean("pref_temp_lock_friction_enabled", checked) }
+                    requireFriction = checked
+                    onChanged()
+                }
             },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
@@ -2041,9 +2060,9 @@ fun BlockedAppRowItem(
                         }
                     } else {
                         val settingsLockMgr = SettingsLockManager(context)
-                        val activityContext = context as? FragmentActivity
-                        if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                            settingsLockMgr.authenticate(activityContext, "Remove App Restriction", object : SettingsLockManager.AuthCallback {
+                        val activityContext = context.findFragmentActivity()
+                        if (settingsLockMgr.needsWeakeningCheck() && activityContext != null) {
+                            settingsLockMgr.authorizeWeakening(activityContext, "Remove App Restriction", object : SettingsLockManager.AuthCallback {
                                 override fun onSuccess() {
                                     isRestricted = false
                                     app.isRestricted = false
@@ -2180,9 +2199,9 @@ fun BlockedAppRowItem(
                                 ) {
                                     if (scopeSetting != "section") {
                                         val settingsLockMgr = SettingsLockManager(context)
-                                        val activityContext = context as? FragmentActivity
-                                        if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                                            settingsLockMgr.authenticate(activityContext, "Change Blocking Scope", object : SettingsLockManager.AuthCallback {
+                                        val activityContext = context.findFragmentActivity()
+                                        if (settingsLockMgr.needsWeakeningCheck() && activityContext != null) {
+                                            settingsLockMgr.authorizeWeakening(activityContext, "Change Blocking Scope", object : SettingsLockManager.AuthCallback {
                                                 override fun onSuccess() {
                                                     scopeSetting = "section"
                                                     app.scope = "section"
@@ -2229,32 +2248,13 @@ fun BlockedAppRowItem(
                                     indication = null
                                 ) {
                                     if (scopeSetting == "section") {
-                                        val settingsLockMgr = SettingsLockManager(context)
-                                        val activityContext = context as? FragmentActivity
-                                        if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                                            settingsLockMgr.authenticate(activityContext, "Change Blocking Scope", object : SettingsLockManager.AuthCallback {
-                                                override fun onSuccess() {
-                                                    scopeSetting = "full"
-                                                    app.scope = "full"
-                                                    scope.launch(Dispatchers.IO) {
-                                                        blockedAppDao?.update(app)
-                                                        syncModPackagesLocal(app)
-                                                        withContext(Dispatchers.Main) {
-                                                            notifyService()
-                                                        }
-                                                    }
-                                                }
-                                                override fun onFailure(reason: String?) {}
-                                            })
-                                        } else {
-                                            scopeSetting = "full"
-                                            app.scope = "full"
-                                            scope.launch(Dispatchers.IO) {
-                                                blockedAppDao?.update(app)
-                                                syncModPackagesLocal(app)
-                                                withContext(Dispatchers.Main) {
-                                                    notifyService()
-                                                }
+                                        scopeSetting = "full"
+                                        app.scope = "full"
+                                        scope.launch(Dispatchers.IO) {
+                                            blockedAppDao?.update(app)
+                                            syncModPackagesLocal(app)
+                                            withContext(Dispatchers.Main) {
+                                                notifyService()
                                             }
                                         }
                                     }
@@ -2293,9 +2293,9 @@ fun BlockedAppRowItem(
                                 }
                             } else {
                                 val settingsLockMgr = SettingsLockManager(context)
-                                val activityContext = context as? FragmentActivity
-                                if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                                    settingsLockMgr.authenticate(activityContext, "Change Mod Client Blocking", object : SettingsLockManager.AuthCallback {
+                                val activityContext = context.findFragmentActivity()
+                                if (settingsLockMgr.needsWeakeningCheck() && activityContext != null) {
+                                    settingsLockMgr.authorizeWeakening(activityContext, "Change Mod Client Blocking", object : SettingsLockManager.AuthCallback {
                                         override fun onSuccess() {
                                             useModSetting = false
                                             app.useMod = false
@@ -2525,19 +2525,11 @@ fun SettingsLockTypeSelectorSection(
                 val isSelected = selectedType == type
                 val handleTypeSelection = {
                     if (selectedType != type) {
-                        if (settingsLockMgr.isLockEnabled && activityContext != null) {
+                        if (activityContext != null) {
                             settingsLockMgr.authenticate(activityContext, "Change Settings Lock Type", object : SettingsLockManager.AuthCallback {
                                 override fun onSuccess() {
-                                    if (type == "custom" && !settingsLockMgr.hasCustomPin()) {
-                                        settingsLockMgr.showSetCustomPinDialog(activityContext, false) {
-                                            if (settingsLockMgr.hasCustomPin()) {
-                                                sharedPrefs.edit { putString(ChallengeLockManager.PREF_SETTINGS_LOCK_TYPE, "custom") }
-                                                selectedType = "custom"
-                                                onChanged()
-                                            }
-                                        }
-                                    } else {
-                                        sharedPrefs.edit { putString(ChallengeLockManager.PREF_SETTINGS_LOCK_TYPE, type) }
+                                    settingsLockMgr.prepareLockType(activityContext, type) {
+                                        settingsLockMgr.lockType = type
                                         selectedType = type
                                         onChanged()
                                     }
@@ -2545,19 +2537,9 @@ fun SettingsLockTypeSelectorSection(
                                 override fun onFailure(reason: String?) {}
                             })
                         } else {
-                            if (type == "custom" && !settingsLockMgr.hasCustomPin() && activityContext != null) {
-                                settingsLockMgr.showSetCustomPinDialog(activityContext, false) {
-                                    if (settingsLockMgr.hasCustomPin()) {
-                                        sharedPrefs.edit { putString(ChallengeLockManager.PREF_SETTINGS_LOCK_TYPE, "custom") }
-                                        selectedType = "custom"
-                                        onChanged()
-                                    }
-                                }
-                            } else {
-                                sharedPrefs.edit { putString(ChallengeLockManager.PREF_SETTINGS_LOCK_TYPE, type) }
-                                selectedType = type
-                                onChanged()
-                            }
+                            settingsLockMgr.lockType = type
+                            selectedType = type
+                            onChanged()
                         }
                     }
                 }
@@ -2690,7 +2672,7 @@ fun AppGridItem(
             "com.linkedin.android" -> "LinkedIn"
             "com.reddit.frontpage" -> "Reddit"
             "com.ss.android.ugc.trill" -> "TikTok"
-            "com.twitter.android" -> "Twitter"
+            "com.twitter.android" -> "X"
             else -> app.appName ?: ""
         }
     }
@@ -2763,9 +2745,32 @@ fun AppGridItem(
             fontWeight = FontWeight.Medium,
             color = textPrimary,
             textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+            // Long names may use the gap between tiles instead of being cut off
+            modifier = Modifier.wrapContentWidth(unbounded = true)
+        )
+        Text(
+            text = when {
+                !isRestricted -> "Off"
+                app.scope == "full" -> "Full app"
+                else -> sectionName(app.packageName)
+            },
+            fontFamily = InterFamily,
+            fontSize = 11.sp,
+            color = if (isRestricted) brandPink else textTertiary,
+            textAlign = TextAlign.Center,
             maxLines = 1
         )
     }
+}
+
+/** The part of the app that is blocked when it isn't blocked completely. */
+private fun sectionName(packageName: String): String = when (packageName) {
+    "com.google.android.youtube" -> "Shorts"
+    "com.instagram.android" -> "Reels"
+    "com.snapchat.android" -> "Highlights"
+    else -> "Videos"
 }
 
 @Composable
@@ -3086,7 +3091,8 @@ fun ScopeControlSection(
         scopeSetting = newScope
         onScopeUpdated(app)
 
-        scope.launch(Dispatchers.IO) {
+        // Leaving the screen must not leave this half saved
+        scope.launch(Dispatchers.IO + NonCancellable) {
             blockedAppDao?.update(app)
 
             blockedAppDao?.let { dao ->
@@ -3145,7 +3151,7 @@ fun ScopeControlSection(
             .padding(14.dp)
     ) {
         Text(
-            text = "Block Scope — ${app.appName ?: ""}",
+            text = "What to block",
             fontFamily = PoppinsFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 12.sp,
@@ -3159,8 +3165,8 @@ fun ScopeControlSection(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(32.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .height(44.dp)
+                .clip(RoundedCornerShape(22.dp))
                 .background(themeColor(R.attr.glass_stroke, Color(0xFFE2E8F0)))
                 .padding(2.dp)
         ) {
@@ -3175,7 +3181,7 @@ fun ScopeControlSection(
                         .offset(x = animatedOffset)
                         .width(indicatorWidth)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(brandPink)
                 )
 
@@ -3184,16 +3190,16 @@ fun ScopeControlSection(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
                                 if (scopeSetting != "section") {
                                     val settingsLockMgr = SettingsLockManager(context)
-                                    val activityContext = context as? FragmentActivity
-                                    if (settingsLockMgr.isLockEnabled && activityContext != null) {
-                                        settingsLockMgr.authenticate(activityContext, "Change Blocking Scope", object : SettingsLockManager.AuthCallback {
+                                    val activityContext = context.findFragmentActivity()
+                                    if (settingsLockMgr.needsWeakeningCheck() && activityContext != null) {
+                                        settingsLockMgr.authorizeWeakening(activityContext, "Change Blocking Scope", object : SettingsLockManager.AuthCallback {
                                             override fun onSuccess() {
                                                 updateScopeInDb("section")
                                             }
@@ -3207,9 +3213,9 @@ fun ScopeControlSection(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Doom-scrolling",
+                            text = "Only ${sectionName(app.packageName)}",
                             fontFamily = PoppinsFamily,
-                            fontSize = 10.sp,
+                            fontSize = 13.sp,
                             color = if (scopeSetting == "section") Color.White else textTertiary
                         )
                     }
@@ -3218,7 +3224,7 @@ fun ScopeControlSection(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
@@ -3230,9 +3236,9 @@ fun ScopeControlSection(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Full App",
+                            text = "Full app",
                             fontFamily = PoppinsFamily,
-                            fontSize = 10.sp,
+                            fontSize = 13.sp,
                             color = if (scopeSetting != "section") Color.White else textTertiary
                         )
                     }
@@ -3266,7 +3272,7 @@ fun RestrictedAppsGridSection(
             .padding(horizontal = 16.dp)
     ) {
         Text(
-            text = "RESTRICTED APPS",
+            text = "APPS TO BLOCK",
             fontFamily = PoppinsFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = 12.sp,
@@ -3325,9 +3331,9 @@ fun RestrictedAppsGridSection(
                                                 this.scope = app.scope
                                                 sectionViewId = app.sectionViewId
                                             }
-                                            if (!r && isExpanded) {
-                                                expandedAppPackage = null
-                                            }
+                                            // Blocking starts with one part of the app: show the choice
+                                            if (r) expandedAppPackage = app.packageName
+                                            else if (isExpanded) expandedAppPackage = null
                                             onAppUpdated(updated)
                                         }
                                     )
@@ -3387,11 +3393,11 @@ fun RestrictedAppsGridSection(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Note: Now toggling an app blocks both the parent app and all its mods. Tap the right arrow on any active app to change scope between Doom-scrolling and Full App.",
+                        text = "Tap an app to block it, including modified and lite versions. Tap its arrow to block one part or the full app. Full app also blocks its website.",
                         fontFamily = InterFamily,
-                        fontSize = 10.5.sp,
+                        fontSize = 12.sp,
                         color = textTertiary,
-                        lineHeight = 14.sp
+                        lineHeight = 17.sp
                     )
                 }
             }
@@ -3456,7 +3462,8 @@ fun handleAppClick(
             }
         }
 
-        scope.launch(Dispatchers.IO) {
+        // Leaving the screen must not leave this half saved
+        scope.launch(Dispatchers.IO + NonCancellable) {
             blockedAppDao?.update(app)
 
             blockedAppDao?.let { dao ->
@@ -3503,8 +3510,8 @@ fun handleAppClick(
     }
 
     if (isTurningOff) {
-        if (settingsLockMgr.isLockEnabled) {
-            settingsLockMgr.authenticate(activityContext, "Remove App Restriction", object : SettingsLockManager.AuthCallback {
+        if (settingsLockMgr.needsWeakeningCheck()) {
+            settingsLockMgr.authorizeWeakening(activityContext, "Remove App Restriction", object : SettingsLockManager.AuthCallback {
                 override fun onSuccess() {
                     performUpdate(nextRestricted, nextUseMod)
                 }

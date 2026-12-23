@@ -21,27 +21,19 @@
         app:layout_constraintTop_toTopOf="parent">
 
         <TextView
+            style="@style/Text.MindMint.Overline"
             android:id="@+id/dateDetails"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="15dp"
-            android:fontFamily="@font/poppins_semibold"
-            android:letterSpacing="0.1"
-            android:text="Firewall for domains"
-            android:textAllCaps="true"
-            android:textColor="?attr/text_tertiary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:text="Websites to block" />
 
         <TextView
+            style="@style/Text.MindMint.ScreenTitle"
             android:id="@+id/greetings"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-light"
-            android:lineSpacingMultiplier="0.8"
-            android:text="Site blocker"
-            android:textColor="?attr/text_primary"
-            android:textSize="30sp"
+            android:text="Site Blocker"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/welcomeTxt" />
     </LinearLayout>

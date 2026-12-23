@@ -30,27 +30,19 @@
             app:layout_constraintTop_toTopOf="parent">
 
             <TextView
+                style="@style/Text.MindMint.Overline"
                 android:id="@+id/dateDetails"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:alpha="0.5"
-                android:fontFamily="@font/poppins_semibold"
-                android:letterSpacing="0.1"
-                android:text="Select Duration"
-                android:textAllCaps="true"
-                android:textColor="?attr/text_tertiary"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:text="Select Duration" />
 
             <TextView
+                style="@style/Text.MindMint.SheetTitle"
                 android:id="@+id/greetings"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-light"
-                android:lineSpacingMultiplier="0.8"
-                android:text="Pick Time"
-                android:textColor="?attr/text_primary"
-                android:textSize="35sp" />
+                android:text="Pick Time" />
         </LinearLayout>
 
         <ImageView
@@ -147,24 +139,19 @@
                 android:id="@+id/rememberTimeSwitch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                app:thumbTint="?attr/switchThumb"
-                app:trackTint="?attr/switchTrack" />
+                app:thumbTint="@color/switch_thumb"
+                app:trackTint="@color/switch_track" />
 
         </LinearLayout>
 
-        <Button
+        <androidx.appcompat.widget.AppCompatButton
+            style="@style/Button.MindMint.Primary"
             android:id="@+id/setLimitBtnBottomSheet"
             android:layout_width="match_parent"
-            android:layout_height="60dp"
+            android:layout_height="52dp"
             android:layout_marginTop="30dp"
             android:layout_marginBottom="10dp"
-            app:cornerRadius="15dp"
-            android:backgroundTint="?attr/text_primary"
-            android:fontFamily="@font/poppins_semibold"
             android:text="@string/set_limit"
-            android:textAllCaps="false"
-            android:textColor="?attr/text_inverse"
-            android:textSize="16sp"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"

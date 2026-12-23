@@ -2,11 +2,14 @@
 <resources>
     <!-- Base application theme. -->
     <style name="Theme.NoScroll" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Dark status icons on the light background -->
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
         <item name="tintGlobalColor">#4a4a4a</item>
         <item name="globalBg">#FFFDF7</item>
         <item name="secondaryColor">#FFF6F6</item>
-        <item name="switchTrack">#FFB8BC</item>
-        <item name="switchThumb">#FFF6F6</item>
+        <item name="switchTrack">#E2E8F0</item>
+        <item name="switchThumb">#64748B</item>
         <item name="embeddedCards">#FFB8BC</item>
         <item name="glassTints">#FFF6F6</item>
         <item name="materialAlertDialogTheme">@style/CustomMaterialAlertDialog</item>
@@ -285,4 +288,44 @@
         <item name="android:cursorVisible">false</item>
     </style>
 
+    <!-- One look for every heading. Screens and sheets use only these. -->
+    <style name="Text.MindMint" parent="">
+        <item name="android:textColor">?attr/text_primary</item>
+        <item name="android:fontFamily">@font/poppins_semibold</item>
+    </style>
+
+    <style name="Text.MindMint.ScreenTitle">
+        <item name="android:textSize">28sp</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="Text.MindMint.SheetTitle">
+        <item name="android:textSize">24sp</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <!-- Small line above a title -->
+    <style name="Text.MindMint.Overline">
+        <item name="android:textColor">?attr/text_tertiary</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:letterSpacing">0.08</item>
+        <item name="android:textAllCaps">true</item>
+    </style>
+    <!-- The main action, and the quieter one next to it -->
+    <style name="Button.MindMint" parent="Widget.AppCompat.Button">
+        <item name="android:fontFamily">@font/poppins_semibold</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <style name="Button.MindMint.Primary">
+        <item name="android:background">@drawable/bg_brand_gradient</item>
+        <item name="android:textColor">@color/white</item>
+    </style>
+
+    <style name="Button.MindMint.Secondary">
+        <item name="android:background">@drawable/bg_button_secondary</item>
+        <item name="android:textColor">?attr/text_primary</item>
+    </style>
 </resources>

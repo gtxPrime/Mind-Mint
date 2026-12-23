@@ -68,7 +68,7 @@
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        app:thumbTint="?attr/switchThumb"
-        app:trackTint="?attr/switchTrack" />
+        app:thumbTint="@color/switch_thumb"
+        app:trackTint="@color/switch_track" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

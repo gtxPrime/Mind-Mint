@@ -9,7 +9,10 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
@@ -68,11 +71,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sqrt
+import kotlin.time.Duration.Companion.milliseconds
 
 class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
 
@@ -85,7 +87,14 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
         private val QUOTES = arrayOf(
             "Focus, consistency, & discipline—these are the cornerstones of success; without them, goals are just dreams!",
             "The secret of focus is simple: find out what's important, discard the rest, and do NOT check your phone!",
-            "Success doesn't just 'happen'—you have to design it, sweat for it, & ignore 1,000 distractions every single day."
+            "Success doesn't just 'happen'—you have to design it, sweat for it, & ignore 1,000 distractions every single day.",
+            "One more minute is never one more minute: it is 20, then 40, & then the whole evening is gone.",
+            "I picked up my phone 5 seconds ago; can I say why? If not, I'll put it down & go back to my work.",
+            "Attention is the 1 thing nobody can give back to me—so I choose, right now, where it goes next!",
+            "Small choices add up: 30 minutes a day is 182 hours a year. What would I rather build with that?",
+            "The urge to scroll peaks, fades & passes within 10 minutes; I don't have to act on it, only notice it.",
+            "Boredom isn't an emergency. It's the quiet space where my best ideas start—if I leave it alone!",
+            "Future me will ask what I did with today; \"I watched 300 short videos\" is not the answer I want to give."
         )
         private const val PIN_RESET_BYPASS_PARAGRAPH =
             "Discipline is the bridge between goals and accomplishment. I choose to resist short-term impulses and focus on my long-term growth. This 250-character paragraph exists to ensure I make conscious choices—not impulsive ones!"
@@ -105,6 +114,7 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
     // Scream Challenge Properties
     private var audioRecord: AudioRecord? = null
     private var isRecording = false
+    private var stoppedWhileScreaming = false
     private var recordingThread: Thread? = null
     private var screamSustainedMs = 0.0
     private val SCREAM_TARGET_MS = 3000.0
@@ -649,22 +659,27 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
         isHoldingBreath.value = false
     }
 
-    private fun startBreathHoldCountdown() {
-        handler.post(object : Runnable {
-            override fun run() {
-                if (!isHoldingBreath.value) return
+    // One runnable for the whole screen: tapping repeatedly must not start several countdowns at once.
+    private val breathTick = object : Runnable {
+        override fun run() {
+            if (!isHoldingBreath.value) return
 
-                breathRemainingMs.doubleValue -= 100.0
+            breathRemainingMs.doubleValue -= 100.0
 
-                if (breathRemainingMs.doubleValue <= 0) {
-                    isHoldingBreath.value = false
-                    breathSucceeded = true  // E7: set flag before triggerSuccess
-                    triggerSuccess()
-                } else {
-                    handler.postDelayed(this, 100)
-                }
+            if (breathRemainingMs.doubleValue <= 0) {
+                isHoldingBreath.value = false
+                breathSucceeded = true  // E7: set flag before triggerSuccess
+                triggerSuccess()
+            } else {
+                handler.postDelayed(this, 100)
             }
-        })
+        }
+    }
+
+    private fun startBreathHoldCountdown() {
+        handler.removeCallbacks(breathTick)
+        breathRemainingMs.doubleValue = 10000.0
+        handler.postDelayed(breathTick, 100)
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
@@ -844,7 +859,8 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
 
             OutlinedTextField(
                 value = typedInputText.value,
-                onValueChange = { typedInputText.value = it },
+                // A jump this long is a paste, not typing.
+                onValueChange = { if (it.length - typedInputText.value.length <= 20) typedInputText.value = it },
                 label = { Text("Type the text above exactly...", fontFamily = interFamily) },
                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
                 maxLines = 5,
@@ -876,17 +892,22 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
 
     private fun setupShakeChallenge() {
         shakeProgress.floatValue = 0f
-        sensorManager?.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI)
+        // The sensor and the decay loop run between onStart and onStop.
+    }
 
-        // Decay handler loop
-        handler.post(object : Runnable {
-            override fun run() {
-                if (lockType == "shake" && shakeProgress.floatValue > 0) {
-                    shakeProgress.floatValue = 0f.coerceAtLeast(shakeProgress.floatValue - 0.5f)
-                }
-                handler.postDelayed(this, 100)
+    private val shakeDecay = object : Runnable {
+        override fun run() {
+            if (shakeProgress.floatValue > 0) {
+                shakeProgress.floatValue = 0f.coerceAtLeast(shakeProgress.floatValue - 0.5f)
             }
-        })
+            handler.postDelayed(this, 100)
+        }
+    }
+
+    private fun startShakeDetection() {
+        sensorManager?.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_UI)
+        handler.removeCallbacks(shakeDecay)
+        handler.post(shakeDecay)
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
@@ -961,6 +982,12 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
     // ================= 6. 1-DAY LOCKOUT =================
 
     private fun setupOneDayLockout() {
+        // Opened for an app whose lock hasn't started yet: start it now, or it would count as over.
+        targetPackage?.let { pkg ->
+            if (!isSettingsLock && !challengeLockMgr.isBlockerOneDayLockActive(pkg)) {
+                challengeLockMgr.startBlockerOneDayLock(pkg)
+            }
+        }
         // E3: Store runnable reference so it can be cancelled in onDestroy
         val runnable = object : Runnable {
             override fun run() {
@@ -976,12 +1003,6 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
 
                 if (!isLockActive) {
                     triggerSuccess()
-                    return
-                }
-
-                if (remainingMs <= 0) {
-                    oneDayCountdownText.value = "Clock tampering detected! Cooldown locked."
-                    handler.postDelayed(this, 1000)
                     return
                 }
 
@@ -1050,14 +1071,13 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
 
             Button(
                 onClick = {
-                    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                     val keyPkg = targetPackage ?: "settings"
                     
-                    if (challengeLockMgr.hasUsed10MinWindowToday(keyPkg, today)) {
+                    if (challengeLockMgr.hasUsed10MinWindowToday(keyPkg)) {
                         vibrate(150)
                         Toast.makeText(this@LockChallengeActivity, "You have already used your bypass window for today!", Toast.LENGTH_LONG).show()
                     } else {
-                        challengeLockMgr.mark10MinWindowUsed(keyPkg, today)
+                        challengeLockMgr.mark10MinWindowUsed(keyPkg)
                         triggerSuccess()
                     }
                 },
@@ -1075,7 +1095,6 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    // ================= 8. PIN RESET CHALLENGE =================
 
     @Composable
     private fun PinResetChallengeCompose(
@@ -1182,6 +1201,23 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
                 ) {
                     Text("Type Bypass Paragraph Instead", fontFamily = poppinsFamily, fontSize = 15.sp, color = brandPink)
                 }
+            } else if (challengeLockMgr.isPinResetAllowed) {
+                Text(
+                    text = "Your 24-hour wait is over. You can set a new PIN now.",
+                    fontFamily = interFamily,
+                    fontSize = 14.sp,
+                    color = textSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(bottom = 20.dp)
+                )
+                Button(
+                    onClick = { resetPin() },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = brandPink)
+                ) {
+                    Text("Reset PIN", fontFamily = poppinsFamily, fontSize = 16.sp, color = Color.White)
+                }
             } else {
                 Text(
                     text = "Choose to start a 24-hour wait, or bypass it by typing a very long paragraph correctly.",
@@ -1255,22 +1291,7 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
                 val input = typedInputText.value.trim()
                 if (input == quoteToType.value.trim()) {  // B7: trim both sides
                     if (isPinResetTypingMode.value) {
-                        // F6: Clear PIN then immediately prompt for a new one
-                        val lockMgr = SettingsLockManager(this)
-                        lockMgr.clearCustomPin()
-                        challengeLockMgr.clearPinResetCooldown()
-                        Toast.makeText(this, "Old PIN cleared. Please set a new PIN to re-enable your lock.", Toast.LENGTH_SHORT).show()
-                        lockMgr.showSetCustomPinDialog(this@LockChallengeActivity, false, {
-                            lockMgr.isLockEnabled = true
-                            lockMgr.lockType = SettingsLockManager.LOCK_TYPE_CUSTOM
-                            Toast.makeText(this@LockChallengeActivity, "New PIN set! Settings lock re-enabled.", Toast.LENGTH_SHORT).show()
-                            setResult(RESULT_OK)
-                            finish()
-                        }, {
-                            Toast.makeText(this@LockChallengeActivity, "PIN not set. Settings lock has been disabled.", Toast.LENGTH_LONG).show()
-                            setResult(RESULT_OK)
-                            finish()
-                        })
+                        resetPin()
                     } else {
                         triggerSuccess()
                     }
@@ -1282,11 +1303,32 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    /** Clears the PIN and asks for a new one. Cancelling turns the settings lock off. */
+    private fun resetPin() {
+        val lockMgr = SettingsLockManager(this)
+        lockMgr.clearCustomPin()
+        challengeLockMgr.clearPinResetCooldown()
+        Toast.makeText(this, "Old PIN cleared. Set a new PIN to keep your lock on.", Toast.LENGTH_SHORT).show()
+        lockMgr.showSetCustomPinDialog(this, false, {
+            lockMgr.lockType = SettingsLockManager.LOCK_TYPE_CUSTOM
+            lockMgr.isLockEnabled = true
+            setResult(RESULT_OK)
+            finish()
+        }, {
+            lockMgr.isLockEnabled = false
+            Toast.makeText(this, "PIN not set. Settings lock is now off.", Toast.LENGTH_LONG).show()
+            setResult(RESULT_OK)
+            finish()
+        })
+    }
+
     private fun triggerSuccess() {
+        if (isFinishing) return // Two sensor or volume readings can both reach the target
         vibrate(80)
         Toast.makeText(this, "Verification Successful!", Toast.LENGTH_SHORT).show()
 
         if (isSettingsLock) {
+            SettingsLockManager.noteChallengePassed()
             val intent = Intent("com.gxdevs.mindmint.action.CHALLENGE_RESOLVED")
             intent.setPackage(packageName)
             sendBroadcast(intent)
@@ -1349,15 +1391,38 @@ class LockChallengeActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
-    override fun onStop() {
-        super.onStop()
-        stopScreamDetection()
-        sensorManager?.unregisterListener(this)
+    /** This screen has one instance. Without this, a second app would show the first app's challenge. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val sameChallenge = intent.getStringExtra(EXTRA_LOCK_TYPE) == getIntent().getStringExtra(EXTRA_LOCK_TYPE)
+                && intent.getStringExtra(EXTRA_TARGET_PACKAGE) == targetPackage
+                && intent.getBooleanExtra(EXTRA_IS_SETTINGS_LOCK, false) == isSettingsLock
+        setIntent(intent)
+        if (!sameChallenge) recreate()
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        // E3: Cancel the one-day countdown loop to prevent handler leaks
+    override fun onStart() {
+        super.onStart()
+        if (lockType == "shake") startShakeDetection()
+        oneDayRunnable?.let {
+            handler.removeCallbacks(it)
+            handler.post(it)
+        }
+        if (stoppedWhileScreaming) {
+            stoppedWhileScreaming = false
+            startScreamDetection()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        stoppedWhileScreaming = isRecording
+        stopScreamDetection()
+        sensorManager?.unregisterListener(this)
+        isHoldingBreath.value = false
+        if (!breathSucceeded) breathRemainingMs.doubleValue = 10000.0
+        handler.removeCallbacks(breathTick)
+        handler.removeCallbacks(shakeDecay)
         oneDayRunnable?.let { handler.removeCallbacks(it) }
     }
 }

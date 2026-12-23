@@ -32,7 +32,6 @@ import com.gxdevs.mindmint.Activities.HabitCreateActivity;
 import com.gxdevs.mindmint.Activities.HabitStatActivity;
 import com.gxdevs.mindmint.Adapters.HabitAdapter;
 import com.gxdevs.mindmint.Models.Habit;
-import com.gxdevs.mindmint.Models.Task;
 import com.gxdevs.mindmint.R;
 import com.gxdevs.mindmint.Utils.HabitManager;
 import com.gxdevs.mindmint.Utils.AnimUtils;
@@ -166,6 +165,16 @@ public class HabitFragment extends Fragment implements HabitAdapter.OnHabitActio
             base = base.stream().filter(h -> (h.getName() != null && h.getName().toLowerCase().contains(q)) || (h.getReason() != null && h.getReason().toLowerCase().contains(q))).collect(Collectors.toList());
         }
         adapter.setData(base);
+        updateEmptyState(base.isEmpty());
+    }
+
+    private void updateEmptyState(boolean empty) {
+        view.findViewById(R.id.habitsEmptyState).setVisibility(empty ? View.VISIBLE : View.GONE);
+        boolean noMatch = !habits.isEmpty();
+        ((TextView) view.findViewById(R.id.habitsEmptyTitle))
+                .setText(noMatch ? R.string.habits_no_match_title : R.string.habits_empty_title);
+        ((TextView) view.findViewById(R.id.habitsEmptyText))
+                .setText(noMatch ? R.string.habits_no_match_text : R.string.habits_empty_text);
     }
 
     private void load() {
@@ -323,13 +332,7 @@ public class HabitFragment extends Fragment implements HabitAdapter.OnHabitActio
         mintCrystals.addCoins(5);
 
         TaskManager tm = taskManager != null ? taskManager : new TaskManager(requireContext());
-        List<Task> all = tm.loadTasks();
-        for (Task t : all) {
-            if (habit.getId().equals(t.getHabitId())) {
-                t.setCompleted(true);
-            }
-        }
-        tm.saveTasks(all);
+        tm.setHabitTasksCompleted(habit.getId(), true);
         if (position >= 0)
             adapter.notifyItemChanged(position);
         else
@@ -359,13 +362,7 @@ public class HabitFragment extends Fragment implements HabitAdapter.OnHabitActio
 
         // Unmark all related tasks as not completed
         TaskManager tm = taskManager != null ? taskManager : new TaskManager(requireContext());
-        List<Task> all = tm.loadTasks();
-        for (Task t : all) {
-            if (habit.getId().equals(t.getHabitId())) {
-                t.setCompleted(false);
-            }
-        }
-        tm.saveTasks(all);
+        tm.setHabitTasksCompleted(habit.getId(), false);
         adapter.notifyItemChanged(position);
 
         // Check if any habits are still completed today and reset streak if needed

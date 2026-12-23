@@ -14,50 +14,27 @@
         android:layout_marginStart="20dp"
         android:layout_marginTop="30dp"
         android:orientation="vertical"
-        app:layout_constraintEnd_toStartOf="@id/addTasksBtn"
+        app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
         <TextView
+            style="@style/Text.MindMint.Overline"
             android:id="@+id/dateDetails"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="@font/poppins_semibold"
             android:layout_marginTop="15dp"
-            android:letterSpacing="0.1"
-            android:text="4 REMAINING"
-            android:textAllCaps="true"
-            android:textColor="?attr/text_tertiary"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:text="4 REMAINING" />
 
         <TextView
+            style="@style/Text.MindMint.ScreenTitle"
             android:id="@+id/greetings"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-light"
-            android:lineSpacingMultiplier="0.8"
-            android:text="Daily Quests"
-            android:textColor="?attr/text_primary"
-            android:textSize="30sp"
+            android:text="Tasks"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@+id/welcomeTxt" />
     </LinearLayout>
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/addTasksBtn"
-        style="@style/Widget.Material3.Button.IconButton.Filled"
-        android:layout_width="50dp"
-        android:layout_height="50dp"
-        android:layout_marginEnd="20dp"
-        android:background="@drawable/glass_circle"
-        app:backgroundTint="@null"
-        app:icon="@drawable/ic_add"
-        app:iconGravity="textStart"
-        app:iconTint="?attr/text_primary"
-        app:layout_constraintBottom_toBottomOf="@+id/headerContainer"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintTop_toTopOf="@+id/headerContainer" />
 
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/searchCard"
@@ -182,7 +159,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:layout_marginEnd="8dp"
-            android:text="Permission Required"
+            android:text="Allow exact alarms"
             android:textColor="?attr/text_primary"
             android:textSize="13sp"
             android:textStyle="bold"
@@ -251,7 +228,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="16dp"
             android:layout_marginEnd="8dp"
-            android:text="Permission Required"
+            android:text="Allow notifications"
             android:textColor="?attr/text_primary"
             android:textSize="13sp"
             android:textStyle="bold"
@@ -265,7 +242,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:lineSpacingExtra="2dp"
-            android:text="Provide notification permission to show notifications on time"
+            android:text="Get your reminders and focus alerts."
             android:textColor="?attr/text_tertiary"
             android:textSize="11sp"
             app:layout_constraintEnd_toEndOf="@id/tvNotiAlertTitle"
@@ -508,7 +485,7 @@
         android:layout_marginEnd="15dp"
         android:layout_marginBottom="10dp"
         android:clipToPadding="false"
-        android:paddingBottom="20dp"
+        android:paddingBottom="100dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -540,11 +517,10 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="15dp"
-            android:alpha="0.7"
             android:fontFamily="@font/poppins_semibold"
             android:text="No tasks found"
             android:textAlignment="center"
-            android:textColor="@color/textColor"
+            android:textColor="?attr/text_primary"
             android:textSize="16sp"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
@@ -565,5 +541,17 @@
             app:layout_constraintTop_toBottomOf="@+id/emptyStateText" />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <com.google.android.material.floatingactionbutton.FloatingActionButton
+        android:id="@+id/addTasksBtn"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_margin="30dp"
+        android:backgroundTint="?attr/brand_pink"
+        android:contentDescription="Add task"
+        android:src="@drawable/ic_add"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:tint="@color/white" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>

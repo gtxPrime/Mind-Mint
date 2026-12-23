@@ -44,7 +44,6 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.apachat.swipereveallayout.core.SwipeLayout;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
-import com.google.android.material.button.MaterialButton;
 import com.gxdevs.mindmint.Activities.FocusMode;
 import com.gxdevs.mindmint.Adapters.TaskAdapter;
 import com.gxdevs.mindmint.Models.Habit;
@@ -81,7 +80,7 @@ public class TasksFragment extends Fragment implements TaskAdapter.OnTaskClickLi
     /** Guards entrance animation — only plays on first tab visit. */
     private boolean firstResume = true;
     private View view;
-    private MaterialButton addTaskButton;
+    private View addTaskButton;
     private EditText searchEditText;
     private ImageView filterButton;
     private RecyclerView tasksRecyclerView;
@@ -311,9 +310,10 @@ public class TasksFragment extends Fragment implements TaskAdapter.OnTaskClickLi
     private void showTutorialBalloon(View target, String text, Runnable onDismiss, float position) {
         if (target == null)
             return;
+        boolean above = target == addTaskButton; // It sits at the bottom of the screen
         Balloon balloon = new Balloon.Builder(requireContext())
                 .setArrowSize(10)
-                .setArrowOrientation(ArrowOrientation.TOP)
+                .setArrowOrientation(above ? ArrowOrientation.BOTTOM : ArrowOrientation.TOP)
                 .setArrowPosition(position)
                 .setWidthRatio(0.7f)
                 .setHeight(BalloonSizeSpec.WRAP)
@@ -330,7 +330,8 @@ public class TasksFragment extends Fragment implements TaskAdapter.OnTaskClickLi
                 .setOnBalloonDismissListener(onDismiss::run)
                 .build();
 
-        balloon.showAlignBottom(target);
+        if (above) balloon.showAlignTop(target);
+        else balloon.showAlignBottom(target);
     }
 
     private void initViews() {
@@ -866,17 +867,12 @@ public class TasksFragment extends Fragment implements TaskAdapter.OnTaskClickLi
         animatorSet.start();
     }
 
-    private void saveTasks() {
-        taskManager.saveTasks(taskList);
-    }
-
     @Override
     public void onDestroy() {
         super.onDestroy();
         if (focusUpdateReceiver != null) {
             requireContext().unregisterReceiver(focusUpdateReceiver);
         }
-        saveTasks();
     }
 
     @Override
@@ -899,14 +895,10 @@ public class TasksFragment extends Fragment implements TaskAdapter.OnTaskClickLi
         }
 
         Runnable startNewFocus = () -> {
-            // Stop any existing session just in case
-            Intent stopIntent = new Intent(requireContext(), FocusService.class);
-            stopIntent.setAction(FocusService.ACTION_STOP_TIMER);
-            requireContext().startService(stopIntent);
-
             // Start new task-linked focus session
             Intent startIntent = new Intent(requireContext(), FocusService.class);
             startIntent.setAction(FocusService.ACTION_START_FOREGROUND_SERVICE);
+            startIntent.putExtra(FocusService.EXTRA_REPLACE_SESSION, true);
             
             long durationMs = task.isFocusModeEnabled() ? (task.getFocusDurationMinutes() * 60000L) : 0L;
             startIntent.putExtra("durationInMillis", durationMs);
@@ -995,10 +987,8 @@ public class TasksFragment extends Fragment implements TaskAdapter.OnTaskClickLi
 
     @Override
     public void onTaskCompleted(Task task, int position) {
-        if (!task.isCompleted()) {
-            task.setCompleted(true);
-            task.setCompletedDate(new Date());
-        }
+        task.setCompleted(true); // The list has already done this when its checkbox was used
+        task.setCompletedDate(new Date());
         if (!task.isHabit()) {
             mintCrystals.addCoins(2);
         }
@@ -1013,25 +1003,7 @@ public class TasksFragment extends Fragment implements TaskAdapter.OnTaskClickLi
         taskManager.updateTask(task);
         notificationManager.cancelTaskReminder(task);
         if (task.isHabit() && task.getHabitId() != null) {
-            List<Task> tasks = taskManager.loadTasks();
-            boolean allComplete = true;
-            for (Task t : tasks) {
-                if (task.getHabitId().equals(t.getHabitId()) && !t.isCompleted()) {
-                    allComplete = false;
-                    break;
-                }
-            }
-            if (allComplete) {
-                List<Habit> habits = habitManager.loadHabits();
-                for (int i = 0; i < habits.size(); i++) {
-                    if (habits.get(i).getId().equals(task.getHabitId())) {
-                        habits.get(i).markDoneToday();
-                        break;
-                    }
-                }
-                habitManager.saveHabits(habits);
-                streakManager.updateStreakOnHabitCompletion();
-            }
+            habitManager.completeIfLinkedTasksDone(task.getHabitId());
         }
 
         loadTasks();
@@ -1041,6 +1013,7 @@ public class TasksFragment extends Fragment implements TaskAdapter.OnTaskClickLi
 
     @Override
     public void onTaskUncompleted(Task task, int position) {
+        task.setCompletedDate(null);
         if (!task.isHabit()) {
             mintCrystals.subtractCoins(2);
         }
@@ -1048,15 +1021,8 @@ public class TasksFragment extends Fragment implements TaskAdapter.OnTaskClickLi
         Toast.makeText(requireContext(), "Task marked as pending: " + task.getName(), Toast.LENGTH_SHORT).show();
         taskManager.updateTask(task);
         if (task.isHabit() && task.getHabitId() != null) {
-            List<Habit> habits = habitManager.loadHabits();
-            for (int i = 0; i < habits.size(); i++) {
-                if (habits.get(i).getId().equals(task.getHabitId())) {
-                    habits.get(i).unmarkToday();
-                    break;
-                }
-            }
-            habitManager.saveHabits(habits);
-            streakManager.checkAndResetStreakIfNeeded(habits);
+            Habit habit = habitManager.getHabitById(task.getHabitId());
+            if (habit != null) habitManager.unmarkHabit(habit);
         }
 
         filterTasks();

@@ -27,6 +27,30 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Home screens, phone, contacts, camera and clock stay usable during Lock-In -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="vnd.android.cursor.dir/contact" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SHOW_ALARMS" />
+        </intent>
+        <!-- Browsers, for site blocking -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+        </intent>
     </queries>
 
     <application
@@ -95,9 +119,6 @@
             android:taskAffinity=""
             android:theme="@style/Theme.NoScroll"
             android:windowSoftInputMode="adjustResize" />
-        <activity
-            android:name=".Activities.LockTypeSelectionActivity"
-            android:exported="false" />
         <activity android:name="com.gxdevs.mindmint.Activities.HabitCreateActivity" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.gxdevs.mindmint.Activities.StatsActivity" />
         <activity android:name="com.gxdevs.mindmint.Activities.HabitStatActivity" />
@@ -105,7 +126,7 @@
         <!-- Transparent activity for widget quick add task -->
         <activity
             android:name=".Activities.WidgetQuickAddActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleInstance"
             android:theme="@style/Theme.MindMint.TransparentOverlay"
             android:windowSoftInputMode="adjustResize" />
@@ -156,16 +177,6 @@
             android:name=".Receivers.NotificationDismissBroadcastReceiver"
             android:exported="false" />
 
-        <!-- Boot/package update receiver to restart services -->
-        <receiver
-            android:name=".Receivers.BootReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
-
         <service
             android:name=".Services.FocusService"
             android:exported="false"
@@ -190,10 +201,10 @@
 
         <receiver
             android:name=".Receivers.BootCompletedReceiver"
-            android:enabled="true"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

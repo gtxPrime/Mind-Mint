@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteStatement;
 import android.text.TextUtils;
 import android.util.Log;
+import android.util.LruCache;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -77,6 +78,9 @@ public class AdultDomainListManager {
     };
 
     // Decimal format for MB logging
+    private static final LruCache<String, Boolean> CACHE = new LruCache<>(256);
+    private static DomainDatabaseHelper sharedHelper;
+
     private static final DecimalFormat MB = new DecimalFormat("#.##");
 
     public interface OnDownloadCompleteListener {
@@ -123,7 +127,7 @@ public class AdultDomainListManager {
                 }
 
                 // Import into SQLite with transaction
-                DomainDatabaseHelper helper = new DomainDatabaseHelper(context);
+                DomainDatabaseHelper helper = helper(context);
                 SQLiteDatabase db = null;
                 SQLiteStatement stmt = null;
                 long inserted = 0L;
@@ -160,14 +164,6 @@ public class AdultDomainListManager {
                             if (db.inTransaction()) db.endTransaction();
                         } catch (Exception ignore) {
                         }
-                        try {
-                            db.close();
-                        } catch (Exception ignore) {
-                        }
-                    }
-                    try {
-                        helper.close();
-                    } catch (Exception ignore) {
                     }
                 }
 
@@ -214,14 +210,6 @@ public class AdultDomainListManager {
 
     // --- Utilities ---
 
-    private static void copyFile(File src, File dst) throws IOException {
-        try (InputStream in = Files.newInputStream(src.toPath());
-             OutputStream out = Files.newOutputStream(dst.toPath())) {
-            byte[] buf = new byte[8192];
-            int r;
-            while ((r = in.read(buf)) != -1) out.write(buf, 0, r);
-        }
-    }
 
     // legacy estimate method removed for DB approach
 
@@ -259,7 +247,7 @@ public class AdultDomainListManager {
     }
 
     public static long ensurePredefinedDomains(@NonNull Context context) {
-        DomainDatabaseHelper helper = new DomainDatabaseHelper(context);
+        DomainDatabaseHelper helper = helper(context);
         SQLiteDatabase db = null;
         SQLiteStatement stmt = null;
         long inserted = 0L;
@@ -290,25 +278,36 @@ public class AdultDomainListManager {
                     if (db.inTransaction()) db.endTransaction();
                 } catch (Exception ignore) {
                 }
-                try {
-                    db.close();
-                } catch (Exception ignore) {
-                }
-            }
-            try {
-                helper.close();
-            } catch (Exception ignore) {
             }
         }
         return inserted;
     }
 
 
-    public static synchronized void clearCache() {
+    private static synchronized DomainDatabaseHelper helper(Context context) {
+        if (sharedHelper == null) {
+            sharedHelper = new DomainDatabaseHelper(context.getApplicationContext());
+            // Lookups go on while the list is being imported
+            sharedHelper.setWriteAheadLoggingEnabled(true);
+        }
+        return sharedHelper;
+    }
+
+    public static void clearCache() {
+        CACHE.evictAll();
     }
 
     public static boolean isAdultHost(@NonNull Context context, @Nullable String host) {
         if (host == null) return false;
+        Boolean cached = CACHE.get(host);
+        if (cached == null) {
+            cached = lookUp(context, host);
+            CACHE.put(host, cached);
+        }
+        return cached;
+    }
+
+    private static boolean lookUp(@NonNull Context context, @NonNull String host) {
         String normalized = normalizeCandidate(host);
         if (normalized == null || normalized.isEmpty()) return false;
         // Quick regex-based pattern check for dynamic variants (e.g., xhamster18.desi, xvideos2.com)
@@ -318,7 +317,7 @@ public class AdultDomainListManager {
             Log.w(TAG, "pattern check failed", e);
         }
 
-        DomainDatabaseHelper helper = new DomainDatabaseHelper(context);
+        DomainDatabaseHelper helper = helper(context);
         SQLiteDatabase db = helper.getReadableDatabase();
         // If not domain-like (no '.') treat input as a possible title/keyword and search in DB
         if (!normalized.contains(".")) {

@@ -86,7 +86,7 @@ public class HabitCreateActivity extends AppCompatActivity {
             habit = new Habit();
 
         TextView screenTitle = findViewById(R.id.greetings);
-        screenTitle.setText(isEditMode ? "Edit Ritual" : "Create Ritual");
+        screenTitle.setText(isEditMode ? "Edit Habit" : "New Habit");
 
         btnDelete.setVisibility(isEditMode ? View.VISIBLE : View.GONE);
         btnDelete.setOnClickListener(v -> new AlertDialog.Builder(this)
@@ -273,7 +273,7 @@ public class HabitCreateActivity extends AppCompatActivity {
             String reason = reasonEdit.getText() != null ? reasonEdit.getText().toString().trim() : "";
 
             if (name.isEmpty()) {
-                habitTitleEdit.setError("Ritual name is required");
+                habitTitleEdit.setError("Habit name is required");
                 habitTitleEdit.requestFocus();
                 return;
             }
